@@ -8,12 +8,13 @@ Sources (all free, no keys):
     (blocked from US servers, works from Israel).
   * CoinGecko trending searches (proxy for social buzz) and market data.
   * Reddit ticker mentions (r/CryptoCurrency, r/altcoin) when reachable.
+  * market_context: Fear & Greed, Coinpaprika market caps / new coins, DefiLlama TVL growth.
 Every row gets a 0-100 score and explicit risk flags.
 """
 import asyncio, json, logging, re, time
 from collections import Counter, defaultdict, deque
 import httpx, websockets
-from . import config as C, db, signals
+from . import config as C, db, signals, market_context as MC
 from .scan_signals import ScanSignals
 
 log = logging.getLogger("scanner")
@@ -25,7 +26,8 @@ ALERT_COOLDOWN_H = float(C.env("SCAN_ALERT_COOLDOWN_H", "12"))
 ALERT_MAX_PER_SCAN = int(C.env("SCAN_ALERT_MAX", "5"))      # per kind, so one scan can't flood Telegram
 MIN_TURNOVER = 2_000_000
 UA = {"User-Agent": "Mozilla/5.0 (cryptopilot-scanner)"}
-STATE = {"updated": None, "rows": [], "trending": [], "new_listings": [], "announcements": [], "sources": {}}
+STATE = {"updated": None, "rows": [], "trending": [], "new_listings": [], "announcements": [], "sources": {},
+         "fng": None, "new_coins": []}
 STABLE = {"USDCUSDT", "USDEUSDT", "FDUSDUSDT", "DAIUSDT", "TUSDUSDT"}
 
 db.x("""CREATE TABLE IF NOT EXISTS scan_symbols(symbol TEXT PRIMARY KEY, first_seen REAL, launch_ms REAL)""")
@@ -163,6 +165,8 @@ class Scanner:
         trend = self.coingecko()
         red = self.reddit()
         now = time.time()
+        ctx = MC.refresh(self._src, {s[:-4] for s in self.symbols}, now)
+        STATE["fng"] = ctx["fng"]; STATE["new_coins"] = ctx["new_coins"]
         meta = {r["symbol"]: r for r in db.q("SELECT * FROM scan_symbols")}
         rows = []
         for s, t in list(self.tick.items()):
@@ -197,9 +201,11 @@ class Scanner:
                 flags.append("זינוק חריג - סכנת פאמפ")
             if abs(fund) >= 0.1:
                 flags.append(f"מימון קיצוני {fund:+.3f}%")
+            add, cflags, info = MC.enrich(base)
+            score += add; flags += cflags
             rows.append(dict(symbol=s, base=base, price=px, chg24=chg, turnover=turn, turn_x=turn_x, oi=oi,
                              oi_chg=oi_chg, funding=fund, trending=trend.get(base), reddit=red.get(base, 0),
-                             days_listed=days_listed, score=round(max(0, min(100, score))), flags=flags))
+                             days_listed=days_listed, score=round(max(0, min(100, score))), flags=flags, **info))
         rows.sort(key=lambda r: r["score"], reverse=True)
         if STATE["sources"].get("bybit_ws", {}).get("ok"):
             self._src("bybit_ws", True, f"{len(self.tick)} מטבעות בזמן אמת")

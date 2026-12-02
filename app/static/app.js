@@ -242,6 +242,7 @@ function scanRow(r) {
       <div class="kpi"><div class="l">OI</div><div class="v num small">${fmtM(r.oi)}</div><div class="tiny num ${cls(r.oi_chg)}">${pct(r.oi_chg)}</div></div>
     </div>
     ${r.flags.length ? `<div style="margin-top:6px">${r.flags.map(f => `<span class="chip wrap fail" style="margin:2px">⚠️ ${esc(f)}</span>`).join("")}</div>` : ""}
+    ${ctxLine(r)}
     <div class="row tiny muted" style="margin-top:6px"><span>מימון <span class="num">${(r.funding ?? 0).toFixed(3)}%</span></span>
       <a href="${bybitLink(r.symbol)}" target="_blank" rel="noopener" style="color:#93c5fd">פתח ב-Bybit ↗</a></div>
   </div>`;
@@ -254,8 +255,12 @@ async function renderScan() {
       ${t.on_bybit ? '<span class="chip pass">נסחר ב-Bybit</span>' : '<span class="chip">לא ב-Bybit</span>'}</div>
       <div class="num small ${cls(t.chg24)}">${t.chg24 == null ? "" : pct(t.chg24)}</div></div>`).join("");
   const ann = d.announcements.map(a => `<div class="trade"><a href="${esc(a.url)}" target="_blank" rel="noopener" style="color:#93c5fd">${esc(a.title)}</a><div class="tiny muted">${when(a.ts)}</div></div>`).join("");
-  const src = Object.entries(d.sources).map(([k, v]) => `<span class="chip wrap ${v.ok ? "pass" : "fail"}" style="margin:2px">${esc({ bybit_ws: "Bybit חי", bybit_list: "רשימת Bybit", bybit_rest: "Bybit הודעות", coingecko: "CoinGecko", reddit: "Reddit" }[k] || k)}: ${esc(v.note)}</span>`).join("");
+  const src = Object.entries(d.sources).map(([k, v]) => `<span class="chip wrap ${v.ok ? "pass" : "fail"}" style="margin:2px">${esc({ bybit_ws: "Bybit חי", bybit_list: "רשימת Bybit", bybit_rest: "Bybit הודעות", coingecko: "CoinGecko", reddit: "Reddit", fng: "פחד וחמדנות", paprika: "Coinpaprika", llama: "DefiLlama" }[k] || k)}: ${esc(v.note)}</span>`).join("");
+  const newc = (d.new_coins || []).map(c => `<div class="trade row"><div><b>${esc(c.symbol)}</b> <span class="muted tiny">${esc(c.name)} · ${c.days} ימים</span>
+      ${c.on_bybit ? '<span class="chip pass">נסחר ב-Bybit</span>' : '<span class="chip">לא ב-Bybit</span>'}</div>
+      <div class="tiny num" style="text-align:left">נפח ${fmtM(c.vol)}<br>שווי ${fmtM(c.mcap)}</div></div>`).join("");
   return `<div class="card ins high small">⚠️ הסורק <b>מציג ומתריע בלבד ולא סוחר</b>. מטבעות חדשים ו"ג'מים" הם המסוכנים ביותר בקריפטו — רובם יורדים וחלקם הונאות. הבוטים נבדקו רק על BTC/ETH/SOL.</div>
+    ${fngCard(d.fng)}
     <div class="tiny muted">עודכן ${when(d.updated)} · ${d.total} מטבעות נסרקו</div>
     <h2>📣 איתותי מסחר מהסורק</h2>
     <div class="tiny muted">אסטרטגיית בוט 1 (פריצת ערוץ 55 נרות 4h בכיוון EMA200) רצה על ${(d.signal_coins || []).length} המטבעות המובילים בסורק.
@@ -274,7 +279,30 @@ async function renderScan() {
     ${sec("🆕 חדשים ב-Bybit (30 יום אחרונים)", d.new_listings, "עדיין לא זוהו — רשימה זו מתמלאת ממטבעות שמתווספים מעכשיו (מהמחשב בישראל: גם לפי תאריך ההשקה הרשמי).")}
     ${sec("⚡ קפיצות נפח מסחר", d.volume_surges.filter(r => r.turn_x > 1.3), "אין כרגע (ההשוואה מצטברת לאורך היום הראשון).")}
     ${sec("💰 כסף חדש נכנס (עלייה בחוזים פתוחים)", d.oi_surges.filter(r => r.oi_chg > 5), "אין כרגע.")}
+    ${sec("🏗️ שימוש אמיתי עולה (TVL ב-DefiLlama, שבוע)", (d.tvl_growth || []).filter(r => r.tvl_chg7d > 0), "אין כרגע.")}
+    <h2>🌱 מטבעות חדשים בשוק (Coinpaprika, 30 יום)</h2>
+    <div class="tiny muted">מטבעות שקיבלו נתוני מסחר בחודש האחרון, לפי נפח. "לא ב-Bybit" = עדיין לא נסחר שם — אולי בעתיד. סיכון גבוה מאוד.</div>
+    ${newc || '<div class="muted small">—</div>'}
     <h2>מקורות</h2><div>${src}</div>`;
+}
+function ctxLine(r) {
+  const seg = (label, val) => `<span style="display:inline-block;margin-inline-end:10px"><bdi>${label}</bdi> ${val}</span>`;
+  const n = (v, c) => `<span class="num ${c || ""}" dir="ltr">${v}</span>`;
+  const parts = [];
+  if (r.mcap) parts.push(seg("שווי שוק", `${n(fmtM(r.mcap))} <span class="num">(#${r.mcap_rank})</span>`));
+  if (r.chg7d != null) parts.push(seg("שבוע", n(pct(r.chg7d), cls(r.chg7d))));
+  if (r.from_ath != null) parts.push(seg("מהשיא", n(pct(r.from_ath))));
+  if (r.tvl) parts.push(seg("TVL", n(fmtM(r.tvl)) + (r.tvl_chg7d != null ? ` (${n(pct(r.tvl_chg7d), cls(r.tvl_chg7d))} בשבוע)` : "")));
+  return parts.length ? `<div class="tiny muted" style="margin-top:6px">${parts.join("")}</div>` : "";
+}
+function fngCard(f) {
+  if (!f) return "";
+  const col = f.value <= 25 ? "var(--red)" : f.value < 45 ? "var(--amber)" : f.value <= 55 ? "var(--muted)" : "var(--green)";
+  const d = (a, b) => b == null ? "—" : `<span class="num">${b}</span>`;
+  return `<div class="card"><div class="row"><div><b>מדד פחד וחמדנות</b> <span class="tiny muted">(כל שוק הקריפטו)</span></div>
+      <div style="text-align:left"><b class="num" style="color:${col};font-size:1.4em">${f.value}</b> <span class="small" style="color:${col}">${esc(f.label_he || f.label)}</span></div></div>
+    <div class="bar"><i style="width:${f.value}%;background:${col}"></i></div>
+    <div class="tiny muted">אתמול ${d(0, f.yesterday)} · לפני שבוע ${d(0, f.week_ago)} · לפני חודש ${d(0, f.month_ago)} · 0 = פחד קיצוני, 100 = חמדנות קיצונית. למידע בלבד: הבוטים לא משתמשים בו.</div></div>`;
 }
 
 // ---------- AI ----------

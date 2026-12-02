@@ -105,3 +105,38 @@ def test_tick_fallback_and_dotenv_utf8(tmp_path, monkeypatch):
     monkeypatch.setattr(C, "ROOT", tmp_path); monkeypatch.delenv("ZZ_TEST_KEY", raising=False)
     C._load_dotenv()
     assert os.environ["ZZ_TEST_KEY"] == "שלום"
+
+
+def test_market_context_enrich_and_refresh(monkeypatch):
+    from app import market_context as MC
+    now = 1_800_000_000
+    MC.CTX.update(fng=None, coins={}, tvl={}, new_coins=[], ts={})
+
+    class R:
+        def __init__(self, j): self.j = j
+        def json(self): return self.j
+    pap = [dict(symbol="SMALL", name="Small", rank=400, first_data_at="2020-01-01T00:00:00Z",
+                quotes=dict(USD=dict(market_cap=1e8, volume_24h=5e6, percent_change_7d=12, percent_from_price_ath=-60))),
+           dict(symbol="SMALL", name="Clone", rank=3000, first_data_at="2020-01-01T00:00:00Z", quotes=dict(USD=dict(market_cap=1e3))),
+           dict(symbol="TINY", name="Tiny", rank=900, first_data_at="2020-01-01T00:00:00Z", quotes=dict(USD=dict(market_cap=5e6))),
+           dict(symbol="FRESH", name="Fresh", rank=800, first_data_at="2027-01-10T00:00:00Z", quotes=dict(USD=dict(market_cap=2e7, volume_24h=3e6)))]
+    llama = [dict(symbol="SMALL", tvl=5e7, change_7d=30, category="Dexs", name="SmallSwap"),
+             dict(symbol="SMALL", tvl=9e9, change_7d=99, category="CEX", name="Exchange")]
+    fng = {"data": [dict(value=str(v), value_classification="Fear", timestamp="1") for v in range(40, 9, -1)]}
+    urls = {"alternative": fng, "coinpaprika": pap, "llama": llama}
+    monkeypatch.setattr(MC.httpx, "get", lambda url, **k: R(next(v for key, v in urls.items() if key in url)))
+    monkeypatch.setattr(MC.time, "time", lambda: now)
+    seen = {}
+    MC.refresh(lambda n, ok, note="": seen.__setitem__(n, ok), {"SMALL", "TINY"}, now)
+    assert seen == {"fng": True, "paprika": True, "llama": True}
+    assert MC.CTX["fng"]["value"] == 40 and MC.CTX["fng"]["week_ago"] == 33
+    assert MC.CTX["coins"]["SMALL"]["name"] == "Small"                  # shared symbol -> higher-ranked coin
+    assert [c["symbol"] for c in MC.CTX["new_coins"]] == ["FRESH"] and not MC.CTX["new_coins"][0]["on_bybit"]
+    add, flags, info = MC.enrich("SMALL")
+    assert add == 5 + 10 and info["tvl"] == 5e7 and not flags           # small-cap uptrend + TVL growth (CEX ignored)
+    assert MC.enrich("TINY")[1] == ["מיקרו-קאפ - תנודתי מאוד"]
+    assert MC.enrich("NONE") == (0.0, [], {})
+    # a failing source keeps the last good data and is reported
+    monkeypatch.setattr(MC.httpx, "get", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    MC.refresh(lambda n, ok, note="": seen.__setitem__(n, ok), set(), now + 10_000)
+    assert seen == {"fng": False, "paprika": False, "llama": False} and MC.CTX["coins"]["SMALL"]["rank"] == 400

@@ -227,7 +227,9 @@ def scanner(limit: int = 40):
                        volume_surges=sorted([r for r in rows if r["turnover"] > 2e6], key=lambda r: -r["turn_x"])[:10],
                        oi_surges=sorted([r for r in rows if r["turnover"] > 2e6], key=lambda r: -r["oi_chg"])[:10],
                        alerts=[dict(a, kind_he=KIND_HE.get(a["kind"], a["kind"])) for a in recent_alerts(30)],
-                       signal_coins=SCAN.get("signal_coins", []),
+                       signal_coins=SCAN.get("signal_coins", []), fng=SCAN.get("fng"), new_coins=SCAN.get("new_coins", []),
+                       tvl_growth=sorted([r for r in rows if (r.get("tvl") or 0) >= 1e7 and r.get("tvl_chg7d") is not None],
+                                         key=lambda r: -r["tvl_chg7d"])[:10],
                        signals=db.q("SELECT * FROM signals WHERE bot_id='scan' ORDER BY status='active' DESC, ts DESC LIMIT 20"),
                        total=len(rows)))
 
