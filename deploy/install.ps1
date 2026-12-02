@@ -90,7 +90,16 @@ $lnk.Save()
 Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
     Where-Object { $_.CommandLine -like "*$Dir*-m app*" } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-Say 'Starting the bots (Windows may ask about the firewall - click Allow)...'
+# Let phones / tablets on the home Wi-Fi reach the app: firewall rule for ports 8000-8009 and, if Windows
+# marked the home network as Public (blocks incoming connections), mark it Private. Needs admin -> one UAC prompt.
+if (-not (Get-NetFirewallRule -DisplayName 'CryptoBots' -ErrorAction SilentlyContinue)) {
+    Say 'Opening the firewall for phones/tablets on your Wi-Fi (click Yes on the Windows prompt)...'
+    $fw = "New-NetFirewallRule -DisplayName 'CryptoBots' -Direction Inbound -Protocol TCP -LocalPort 8000-8009 -Action Allow -Profile Any | Out-Null; " +
+          "Get-NetConnectionProfile | Where-Object NetworkCategory -eq 'Public' | Set-NetConnectionProfile -NetworkCategory Private"
+    try { Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', $fw }
+    catch { Write-Host "  Skipped. Phones may not connect until you allow it (run this installer again and click Yes)." -ForegroundColor Yellow }
+}
+Say 'Starting the bots...'
 Start-Process -FilePath (Join-Path $Dir 'run-bots.bat') -WorkingDirectory $Dir -WindowStyle Minimized
 $ok = $false
 for ($i = 0; $i -lt 60; $i++) {
