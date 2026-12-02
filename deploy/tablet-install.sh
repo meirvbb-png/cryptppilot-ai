@@ -31,4 +31,7 @@ if ! pgrep -f "python -m sigapp" >/dev/null; then
 fi
 echo "Bots: http://localhost:8000   Signals: http://localhost:8100"
 B
-chmod +x ~/bots.sh && ~/bots.sh
+chmod +x ~/bots.sh
+# restart only the python processes (the restart loops bring them back on the new code in ~15 s)
+pkill -f '^\.venv/bin/python -m sigapp' 2>/dev/null; pkill -f '^\.venv/bin/python -m app' 2>/dev/null
+~/bots.sh
