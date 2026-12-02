@@ -34,6 +34,9 @@ HISTORY_DAYS = int(env("HISTORY_DAYS", "130"))      # needed by FreqAI (90d trai
 ARCHIVE_DAYS = int(env("ARCHIVE_DAYS", "7"))        # days of tick archives (taker buy/sell volume)
 
 HOST = env("HOST", "0.0.0.0")
+# hard kill switch per bot (automatic pause, no approval): drawdown from peak / loss in one UTC day, in %
+KILL_DD_PCT = float(env("KILL_DD_PCT", "20"))
+KILL_DAY_PCT = float(env("KILL_DAY_PCT", "5"))
 PORT = int(env("PORT", "8000"))
 APP_TOKEN = env("APP_TOKEN", "")                    # optional access code for the web app
 

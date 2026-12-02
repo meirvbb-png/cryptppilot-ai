@@ -117,3 +117,30 @@ def test_catch_up_sl_tp_gap_time():
     _sleep_bars(b, "SOLUSDT", t["entry_ts"], [(100, 100.5, 99.5, 100)] * 5)
     b.catch_up()
     assert db.q("SELECT reason FROM trades WHERE id=?", (t["id"],))[0]["reason"] == "time"
+
+
+def _set_eq(b, ts, eq):
+    db.x("UPDATE bots SET equity=? WHERE id=?", (eq, b.id)); db.x("INSERT INTO equity VALUES(?,?,?)", (b.id, ts, eq))
+
+
+def test_kill_switch_drawdown_day_loss_and_resume():
+    b = mk("bot1"); db.x("DELETE FROM equity WHERE bot_id='bot1'"); db.x("UPDATE bots SET paused=0 WHERE id='bot1'")
+    day = 1_800_000_000 - 1_800_000_000 % 86400
+    _set_eq(b, day - 5 * 86400, 500); _set_eq(b, day - 3 * 86400, 600)       # peak 600
+    _set_eq(b, day - 86400, 500)                                              # -16.7%: below the 20% limit
+    assert b.kill_switch(day + 60) is None and not b.row["paused"]
+    _set_eq(b, day + 100, 470)                                                # dd -21.7% -> stop
+    assert "מהשיא" in b.kill_switch(day + 200) and b.row["paused"]
+    # manual resume: measured from the resume time, so the old peak no longer counts
+    db.x("UPDATE bots SET paused=0 WHERE id='bot1'"); b.set_settings(kill_since=day + 300)
+    _set_eq(b, day + 400, 460)
+    assert b.kill_switch(day + 500) is None and not b.row["paused"]
+    _set_eq(b, day + 86400 + 10, 460); _set_eq(b, day + 86400 + 20, 435)      # next day -5.4% -> stop
+    assert "היום" in b.kill_switch(day + 86400 + 30) and b.row["paused"]
+
+
+def test_entry_skipped_while_killed():
+    b = mk("bot1"); db.x("UPDATE bots SET paused=1 WHERE id='bot1'")
+    b.act("BTCUSDT", dict(sig=1, sl_d=1.0, tp_d=5.0, hold_min=60, exit_l=False, exit_s=False, price=100.0))
+    assert not b.open_trades()
+    db.x("UPDATE bots SET paused=0 WHERE id='bot1'")

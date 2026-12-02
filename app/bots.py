@@ -195,6 +195,30 @@ class Bot:
         self._reload()
         he = {"tp": "טייק-פרופיט", "sl": "סטופ-לוס", "signal": "איתות יציאה", "time": "זמן מקסימלי", "manual": "ידני"}
         db.event(self.id, f"נסגרה {t['symbol']} ({he.get(reason, reason)}) @ {exit_px} | נטו {pnl:+.2f}$")
+        self.kill_switch(at_ts)
+
+    def kill_switch(self, now=None):
+        """Hard stop, no approval needed: pause new entries when the drawdown from the peak (since the last
+        manual resume) or today's loss (UTC) passes the limit. Open trades keep their SL/TP."""
+        row = self.row
+        if row["paused"]:
+            return None
+        now = now or time.time()
+        since = float(self.settings.get("kill_since", 0))
+        curve = [r["equity"] for r in db.q("SELECT equity FROM equity WHERE bot_id=? AND ts>=? ORDER BY ts", (self.id, since))]
+        eq = row["equity"]; peak = max(curve + [eq])
+        day0 = now - now % 86400
+        before = db.q("SELECT equity FROM equity WHERE bot_id=? AND ts<? ORDER BY ts DESC LIMIT 1", (self.id, max(day0, since)))
+        start = before[0]["equity"] if before else (curve[0] if curve else eq)
+        dd = 100 * (1 - eq / peak) if peak > 0 else 0
+        day = 100 * (1 - eq / start) if start > 0 else 0
+        why = (f"ירידה של {dd:.1f}% מהשיא (גבול {C.KILL_DD_PCT:g}%)" if dd >= C.KILL_DD_PCT else
+               f"הפסד של {day:.1f}% היום (גבול {C.KILL_DAY_PCT:g}%)" if day >= C.KILL_DAY_PCT else None)
+        if why:
+            db.x("UPDATE bots SET paused=1 WHERE id=?", (self.id,))
+            db.event(self.id, f"🛑 מתג חירום: {why}. הבוט הושהה אוטומטית - אין עסקאות חדשות. "
+                              "עסקאות פתוחות ממשיכות עם הסטופ והיעד. להפעלה מחדש: 'הפעל בוט'.", "error")
+        return why
 
     def on_tick(self, symbol, ts_ms, price):
         tick = C.TICK.get(symbol, 0.01)

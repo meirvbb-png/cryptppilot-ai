@@ -178,6 +178,8 @@ async def pause(bot_id: str, request: Request):
     b = S["engine"].bots.get(bot_id) or _404()
     body = await request.json(); p = 1 if body.get("paused") else 0
     db.x("UPDATE bots SET paused=? WHERE id=?", (p, bot_id))
+    if not p and bot_id in S["engine"].bots:                 # manual resume: the kill switch measures from now
+        S["engine"].bots[bot_id].set_settings(kill_since=time.time())
     db.event(bot_id, "הבוט הושהה" if p else "הבוט הופעל")
     return {"ok": True}
 
