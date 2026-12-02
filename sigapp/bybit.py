@@ -6,8 +6,8 @@ import pandas as pd
 from . import config as C
 
 CAT = {"futures": "linear", "spot": "spot"}
-IV = {"5min": "5", "15min": "15", "1h": "60", "4h": "240"}
-TF_SEC = {"5min": 300, "15min": 900, "1h": 3600, "4h": 14400}
+IV = {"1min": "1", "5min": "5", "15min": "15", "1h": "60", "4h": "240", "1d": "D"}
+TF_SEC = {"1min": 60, "5min": 300, "15min": 900, "1h": 3600, "4h": 14400, "1d": 86400}
 NON_CRYPTO = {"stock", "ETF", "commodity", "forex"}
 STABLE = {"USDC", "USDE", "FDUSD", "DAI", "TUSD", "USD1", "PYUSD", "BUSD", "USDD", "RLUSD", "XAUT", "PAXG"}
 

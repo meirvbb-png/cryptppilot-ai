@@ -106,7 +106,7 @@ def status():
                 universe={m: len(v) for m, v in E.STATE["universe"].items()}, errors=E.STATE["errors"][-5:],
                 specs=[dict(id=s["id"], style=s["style"], style_he=E.STYLE_HE[s["style"]], strategy=s.get("name") or s["strategy"], tf=s["tf"],
                             markets=s["markets"], verdict=s["verdict"], bench=s.get("bench", {}), desc=s.get("desc", ""),
-                            pine=s["strategy"] == "PINE", on=s["id"] not in _settings()["disabled"]) for s in E.all_specs()],
+                            pine=s["strategy"] == "PINE", lab_run=s.get("lab_run"), on=s["id"] not in _settings()["disabled"]) for s in E.all_specs()],
                 settings=_settings(), server_time=time.time())
 
 
@@ -136,12 +136,17 @@ def stats():
 
 
 @app.get("/api/candles")
-def candles(symbol: str, market: str = "futures", tf: str = "1h"):
-    df = B.klines(market, symbol, tf if tf in B.TF_SEC else "1h", limit=300, now=time.time() + 10**6)
-    if df is None:
-        raise HTTPException(404)
-    return [dict(time=int(t.timestamp()), open=o, high=h, low=l, close=c)
-            for t, o, h, l, c in zip(df.index, df.open, df.high, df.low, df.close)]
+def candles(symbol: str, market: str = "futures", tf: str = "1h", limit: int = 500):
+    symbol = symbol.upper() if symbol.upper().endswith("USDT") else symbol.upper() + "USDT"
+    try:
+        df = B.klines("spot" if market == "spot" else "futures", symbol, tf if tf in B.TF_SEC else "1h",
+                      limit=max(50, min(1000, limit)), now=time.time() + 10**6)     # include the running candle
+    except Exception:
+        df = None
+    if df is None or not len(df):
+        raise HTTPException(404, "no data")
+    return [dict(time=int(t.timestamp()), open=o, high=h, low=l, close=c, volume=v)
+            for t, o, h, l, c, v in zip(df.index, df.open, df.high, df.low, df.close, df.volume)]
 
 
 @app.get("/api/market")

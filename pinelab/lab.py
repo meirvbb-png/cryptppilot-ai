@@ -134,7 +134,7 @@ def verdict(rows):
 def lab(source, frames, tf, market="futures", sl_atr=2.0, tp_atr=6.0, hold_bars=100, ticks=None, luck=True):
     t0 = time.time()
     res = run_pine(source, frames, tf)
-    rows, parts = [], []
+    rows, parts, trade_rets = [], [], []
     for sym, df in frames.items():
         r = res.get(sym) or {"error": "no result"}
         if "error" in r:
@@ -149,12 +149,15 @@ def lab(source, frames, tf, market="futures", sl_atr=2.0, tp_atr=6.0, hold_bars=
             tr, _ = engine.run(o, s_, sl_d[cut:], tp_d[cut:], hold[cut:], tick=tick,
                                costs=engine.Costs(**{**k, "funding_8h": k["funding_8h"] * TF_MIN[tf]}))
             parts.append(rule_returns(o, positions(len(o), tr)))
+            eqb = np.r_[500.0, 500.0 + np.cumsum(tr[:, 8])][:len(tr)]
+            trade_rets.extend(np.round(tr[:, 8] / eqb, 5).tolist())
     plots = next((res[s].get("plots") for s in res if isinstance(res.get(s), dict) and "plots" in res[s]), [])
     summary = verdict(rows)
     summary["luck"] = luck_test(parts) if luck else None
     if summary["luck"] and summary["verdict"] == "pass" and summary["luck"]["p_value"] > 0.10:
         summary["verdict"] = "marginal"               # profitable, but not distinguishable from luck
-    return dict(summary=summary, rows=rows, plots=plots, seconds=round(time.time() - t0, 1),
+    days = max(((df.index[-1] - df.index[len(df) // 2]).days for df in frames.values()), default=0)
+    return dict(summary=summary, rows=rows, trade_returns=trade_rets, oos_days=days, plots=plots, seconds=round(time.time() - t0, 1),
                 tf=tf, market=market, sl_atr=sl_atr, tp_atr=tp_atr, hold_bars=hold_bars)
 
 

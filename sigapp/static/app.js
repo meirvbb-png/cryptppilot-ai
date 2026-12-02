@@ -94,30 +94,56 @@ async function renderJournal() {
     ${rows.length ? rows.map(sigCard).join("") : '<div class="empty">עדיין אין איתותים שנסגרו.</div>'}`;
 }
 
+const CHART_TFS = [["1min", "1ד׳"], ["5min", "5ד׳"], ["15min", "15ד׳"], ["1h", "1ש׳"], ["4h", "4ש׳"], ["1d", "יום"]];
 async function renderChart() {
   const act = await api("/api/signals?status=all&limit=60");
-  if (!S.chartSig && act.length) S.chartSig = act[0].id;
-  const s = act.find(x => x.id === S.chartSig);
-  setTimeout(() => drawChart(s), 0);
-  return `<div class="chips">${act.slice(0, 30).map(x => `<button class="${x.id === S.chartSig ? "on" : ""}" onclick="S.chartSig=${x.id};render()">
-    ${esc(x.symbol.replace(/USDT$/, ""))} ${x.side > 0 ? "▲" : "▼"} ${x.status === "active" ? "" : RES[x.status].split(" ")[0]}</button>`).join("")}</div>
-    ${s ? `<div class="small" style="margin-bottom:6px"><b>${esc(s.symbol)}</b> · ${MKT[s.market]} · ${esc(s.style_he)} ${esc(s.tf)}</div>` : '<div class="empty">אין עדיין איתותים להצגה.</div>'}
-    <div id="chart"></div>
-    <div class="legend"><span><i style="background:#93c5fd"></i>כניסה</span><span><i style="background:#ef4444"></i>סטופ</span><span><i style="background:#22c55e"></i>יעד</span></div>`;
+  if (!S.chartSig && !S.chartSym && act.length) S.chartSig = act[0].id;
+  const s = S.chartSig ? act.find(x => x.id === S.chartSig) : null;
+  const sym = s ? s.symbol : (S.chartSym || "BTCUSDT"), mk = s ? s.market : (S.chartMk || "futures");
+  if (!S.chartTf) S.chartTf = s ? ({ "4h": "1h", "1h": "15min" }[s.tf] || "5min") : "1h";
+  setTimeout(() => drawChart(s, sym, mk), 0);
+  return `<div class="row" style="gap:6px;margin-bottom:8px"><input id="csym" placeholder="מטבע (למשל SOL)" value="${esc(sym.replace(/USDT$/, ""))}" style="flex:1">
+      <select id="cmk" style="width:auto"><option value="futures">פיוצ'רס</option><option value="spot" ${mk === "spot" ? "selected" : ""}>ספוט</option></select>
+      <button class="btn" style="padding:10px 14px" onclick="S.chartSym=$('#csym').value.trim().toUpperCase();S.chartMk=$('#cmk').value;S.chartSig=null;render()">הצג</button></div>
+    <div class="chips">${CHART_TFS.map(([t, n]) => `<button class="${t === S.chartTf ? "on" : ""}" onclick="S.chartTf='${t}';render()">${n}</button>`).join("")}
+      <button class="${S.chartEma ? "on" : ""}" onclick="S.chartEma=!S.chartEma;render()">EMA 20/200</button></div>
+    ${s ? `<div class="small" style="margin-bottom:6px"><b>${esc(s.symbol)}</b> · ${MKT[s.market]} · ${s.side > 0 ? "▲ לונג" : "▼ שורט"} · ${esc(s.style_he)} ${esc(s.tf)} · ${RES[s.status]}</div>`
+      : `<div class="small" style="margin-bottom:6px"><b>${esc(sym)}</b> · ${MKT[mk]}</div>`}
+    <div id="chart" style="height:62vh;min-height:360px"></div>
+    <div class="legend"><span><i style="background:#93c5fd"></i>כניסה</span><span><i style="background:#ef4444"></i>סטופ</span><span><i style="background:#22c55e"></i>יעד</span>${S.chartEma ? '<span><i style="background:#f59e0b"></i>EMA20</span><span><i style="background:#a78bfa"></i>EMA200</span>' : ""}</div>
+    <h2>איתותים</h2><div class="chips" style="flex-wrap:wrap">${act.slice(0, 40).map(x => `<button class="${x.id === S.chartSig ? "on" : ""}" onclick="S.chartSig=${x.id};S.chartTf=null;render()">
+      ${esc(x.symbol.replace(/USDT$/, ""))} ${x.side > 0 ? "▲" : "▼"} ${x.status === "active" ? "🟡" : RES[x.status].split(" ")[0]}</button>`).join("")}</div>`;
 }
-async function drawChart(s) {
-  const el = $("#chart"); if (!el || !s || !window.LightweightCharts) return;
-  const tf = s.tf === "4h" ? "1h" : s.tf === "1h" ? "15min" : "5min";
-  const data = await api(`/api/candles?symbol=${s.symbol}&market=${s.market}&tf=${tf}`);
+function ema(vals, n) { const k = 2 / (n + 1); let e = null; return vals.map(v => (e = e == null ? v : v * k + e * (1 - k))); }
+async function drawChart(s, sym, mk) {
+  const el = $("#chart"); if (!el || !window.LightweightCharts) return;
+  let data;
+  try { data = await api(`/api/candles?symbol=${sym}&market=${mk}&tf=${S.chartTf}&limit=500`); }
+  catch (e) { el.innerHTML = '<div class="empty">אין נתונים למטבע הזה.</div>'; return; }
   el.innerHTML = "";
-  const ch = LightweightCharts.createChart(el, { layout: { background: { color: "#0b0f17" }, textColor: "#8a98ad" },
-    grid: { vertLines: { color: "#1a2333" }, horzLines: { color: "#1a2333" } }, timeScale: { timeVisible: true }, rightPriceScale: { borderColor: "#243044" } });
+  const ch = LightweightCharts.createChart(el, { autoSize: true, layout: { background: { color: "#0b0f17" }, textColor: "#8a98ad" },
+    grid: { vertLines: { color: "#141c2a" }, horzLines: { color: "#141c2a" } }, crosshair: { mode: 0 },
+    timeScale: { timeVisible: true, secondsVisible: false, borderColor: "#243044", rightOffset: 6 },
+    rightPriceScale: { borderColor: "#243044", scaleMargins: { top: 0.08, bottom: 0.22 } },
+    localization: { timeFormatter: t => new Date(t * 1000).toLocaleString("he-IL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) } });
   const cs = ch.addCandlestickSeries({ upColor: "#22c55e", downColor: "#ef4444", borderVisible: false, wickUpColor: "#22c55e", wickDownColor: "#ef4444" });
   cs.setData(data);
-  const line = (p, c, t) => cs.createPriceLine({ price: p, color: c, lineWidth: 2, lineStyle: 2, axisLabelVisible: true, title: t });
-  line(s.entry, "#93c5fd", "כניסה"); line(s.sl, "#ef4444", "סטופ"); line(s.tp, "#22c55e", "יעד");
-  cs.setMarkers([{ time: Math.floor(s.ts / 3600) * 3600 > data[data.length - 1].time ? data[data.length - 1].time : data.reduce((a, d) => d.time <= s.ts ? d.time : a, data[0].time),
-    position: s.side > 0 ? "belowBar" : "aboveBar", color: s.side > 0 ? "#22c55e" : "#ef4444", shape: s.side > 0 ? "arrowUp" : "arrowDown", text: "איתות" }]);
+  const vol = ch.addHistogramSeries({ priceFormat: { type: "volume" }, priceScaleId: "vol" });
+  ch.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+  vol.setData(data.map(d => ({ time: d.time, value: d.volume, color: d.close >= d.open ? "rgba(34,197,94,.35)" : "rgba(239,68,68,.35)" })));
+  if (S.chartEma) {
+    const c = data.map(d => d.close), e1 = ema(c, 20), e2 = ema(c, 200);
+    ch.addLineSeries({ color: "#f59e0b", lineWidth: 1, priceLineVisible: false, lastValueVisible: false }).setData(data.map((d, i) => ({ time: d.time, value: e1[i] })));
+    ch.addLineSeries({ color: "#a78bfa", lineWidth: 1, priceLineVisible: false, lastValueVisible: false }).setData(data.map((d, i) => ({ time: d.time, value: e2[i] })));
+  }
+  if (s) {
+    const line = (p, c, t) => cs.createPriceLine({ price: p, color: c, lineWidth: 2, lineStyle: 2, axisLabelVisible: true, title: t });
+    line(s.entry, "#93c5fd", "כניסה"); line(s.sl, "#ef4444", "סטופ"); line(s.tp, "#22c55e", "יעד");
+    const at = ts => data.reduce((a, d) => d.time <= ts ? d.time : a, data[0].time);
+    const mk = [{ time: at(s.ts), position: s.side > 0 ? "belowBar" : "aboveBar", color: s.side > 0 ? "#22c55e" : "#ef4444", shape: s.side > 0 ? "arrowUp" : "arrowDown", text: "כניסה" }];
+    if (s.exit_ts) mk.push({ time: at(s.exit_ts), position: "aboveBar", color: "#e6edf6", shape: "circle", text: RES[s.status].split(" ")[0] });
+    cs.setMarkers(mk.sort((a, b) => a.time - b.time));
+  }
   ch.timeScale().fitContent();
 }
 
@@ -145,6 +171,7 @@ async function renderSettings() {
       <span class="chip ${x.verdict === "pass" ? "pass" : x.verdict === "marginal" ? "warn" : "fail"}">${{ pass: "עברה", marginal: "גבולית", fail: "נכשלה" }[x.verdict]}</span></div>
       <div class="tiny muted" style="margin-top:4px">${esc(x.desc || "")}</div>
       ${x.bench && x.bench.oos_avg_r != null ? `<div class="tiny" style="margin-top:4px">בדיקה על ${x.bench.coins} מטבעות, חצי שנה אחרונה: ${x.bench.trades} עסקאות · ממוצע <span class="num ${cls(x.bench.oos_avg_r)}">${x.bench.oos_avg_r}R</span> · רווחי ב-${x.bench.pct_coins_profit}% מהמטבעות${x.bench.luck_p != null ? ` · ${luckTxt(x.bench.luck_p)}` : ""}</div>` : ""}
+      ${x.verdict !== "fail" ? `<div class="btns"><button class="btn mc" onclick="${x.pine ? `openMC('lab',${x.lab_run || 0},'${esc(x.strategy)}')` : `openMC('builtin','${x.id}','${esc(x.style_he)} · ${esc(x.strategy)} · ${x.markets.map(m => MKT[m]).join("+")}')`}">🎲 מונטה-קרלו: 10,000 עתידים</button></div>` : ""}
       ${x.pine ? `<div class="btns"><button class="btn red" onclick="removePine('${x.id}')">מחק סקריפט</button></div>` : ""}
       ${x.verdict !== "fail" ? `<div class="btns"><button class="btn ${x.on ? "ghost" : "green"}" onclick="toggleSpec('${x.id}',${x.on})">${x.on ? "כבה" : "הפעל"}</button></div>` : '<div class="tiny muted" style="margin-top:6px">לא מפיקה איתותים: הפסידה בבדיקות.</div>'}</div>`).join("")}
     <div class="card tiny muted">צמדים שנסרקים: ${st.universe.futures || 0} פיוצ'רס, ${st.universe.spot || 0} ספוט (נזילים בלבד, בלי מניות/סחורות/מטבעות יציבים).
@@ -193,7 +220,7 @@ function labCard(r) {
         ${res.rows.map(x => x.error ? `<tr><td>${esc(x.symbol)}</td><td colspan="4" class="tiny">${esc(x.error)}</td></tr>` : `<tr><td>${esc(x.symbol.replace(/USDT$/, ""))}</td><td class="num">${x.signals}</td>
         <td class="num ${cls(x.is.net_pct)}">${pct(x.is.net_pct)}</td><td class="num ${cls(x.oos.net_pct)}">${pct(x.oos.net_pct)}</td><td class="num">${x.oos.trades}</td></tr>`).join("")}</table></details>
       ${["pass", "marginal"].includes(s.verdict) ? `<div class="btns"><button class="btn" onclick="activateLab(${r.id})">📣 הפעל כאיתותים חיים</button></div>` : ""}` : ""}
-    <div class="btns"><button class="btn ghost" onclick="loadLab(${r.id})">טען את הקוד לעריכה</button></div></div>`;
+    <div class="btns">${s && (res.trade_returns || []).length >= 20 ? `<button class="btn mc" onclick="openMC('lab',${r.id},'${esc(r.name)}')">🎲 מונטה-קרלו</button>` : ""}<button class="btn ghost" onclick="loadLab(${r.id})">טען קוד לעריכה</button></div></div>`;
 }
 function labForm() { S.labSrc = $("#lsrc").value; S.labName = $("#lname").value; S.labTf = $("#ltf").value; S.labMk = $("#lmk").value; S.labSl = +$("#lsl").value; S.labTp = +$("#ltp").value; S.labHold = +$("#lhold").value; S.labCoins = +$("#lcoins").value; }
 async function runLab() {
@@ -203,6 +230,52 @@ async function runLab() {
 }
 async function loadLab(id) { const r = await api("/api/lab/" + id); const q = r.request; Object.assign(S, { labSrc: q.source, labName: q.name, labTf: q.tf, labMk: q.market, labSl: q.sl_atr, labTp: q.tp_atr, labHold: q.hold, labCoins: q.coins }); render(); window.scrollTo(0, 0); }
 async function activateLab(id) { try { await api(`/api/lab/${id}/activate`, { method: "POST" }); alert("הסקריפט נוסף לסריקה החיה. איתותים יופיעו בסגירת הנר הבא."); setTab("live"); } catch (e) { alert("לא ניתן להפעיל: " + e.message); } }
+
+// ---------- Monte Carlo playbook ----------
+async function openMC(kind, id, title, luckP) {
+  let rets = [], meta = {};
+  if (kind === "builtin") { const all = await (await fetch("/static/mc_builtin.json")).json(); meta = all[id] || {}; rets = meta.returns || []; luckP = meta.luck_p; }
+  else { const r = await api("/api/lab/" + id); rets = (r.result || {}).trade_returns || []; luckP = ((r.result || {}).summary || {}).luck?.p_value; }
+  if (rets.length < 20) { alert("מעט מדי עסקאות לסימולציה (צריך לפחות 20)."); return; }
+  S.mc = { rets, title, luckP, n: S.mc?.n || 250, mode: S.mc?.mode || "bootstrap" };
+  drawMC();
+}
+function drawMC() {
+  const m = S.mc, sim = MC.simulate(m.rets, m.n, m.mode);
+  let eq = 1; const actual = [1, ...m.rets.slice(0, sim.N).map(r => (eq *= 1 + r))];
+  const pctf = v => (v > 0 ? "+" : "") + (v * 100).toFixed(1) + "%";
+  const mcOk = sim.f5 > -0.15 && sim.positive >= 0.6, luckOk = m.luckP != null && m.luckP < 0.05;
+  const chip = (t, k) => `<button class="${m[k[0]] === k[1] ? "on" : ""}" onclick="S.mc.${k[0]}=${typeof k[1] === "string" ? `'${k[1]}'` : k[1]};drawMC()">${t}</button>`;
+  $("#sheetBody").innerHTML = `<div class="grab"></div>
+    <div class="pb-kicker">QUANT · MONTE CARLO</div>
+    <div class="pb-title">בקטסט אחד ← <span class="hl">10,000 עתידים</span></div>
+    <div class="tiny muted">${esc(m.title)} · ${m.rets.length} עסקאות אמיתיות (חצי שנה שלא נראתה), נטו אחרי עמלות, סיכון 1% לעסקה</div>
+    <div class="chips" style="margin-top:10px">${chip("100 עסקאות", ["n", 100])}${chip("250", ["n", 250])}${chip("500", ["n", 500])}
+      ${chip("דגימה חוזרת", ["mode", "bootstrap"])}${chip("ערבוב סדר", ["mode", "shuffle"])}${chip("+ רעש ביצוע", ["mode", "noise"])}</div>
+    <div class="pb-card"><div class="pb-h"><span class="step">01</span> 10,000 מסלולים אפשריים <span class="tiny muted">· כתום = הבקטסט שלך</span></div><canvas id="mcFan" style="width:100%;height:240px"></canvas>
+      <div class="tiny muted" style="margin-top:4px">פס כהה = 50% מהמסלולים · פס בהיר = 90% · ירוק/אדום = P95/P5</div></div>
+    <div class="pb-row"><div class="pb-card"><div class="pb-h">מסתיימים ברווח</div><canvas id="mcG1" style="width:100%;height:90px"></canvas></div>
+      <div class="pb-card"><div class="pb-h">סיכוי לירידה של 25%</div><canvas id="mcG2" style="width:100%;height:90px"></canvas></div></div>
+    <div class="pb-card"><div class="pb-h"><span class="step">02</span> התפלגות התוצאה הסופית</div><canvas id="mcF" style="width:100%;height:120px"></canvas>
+      <div class="tiny">P5 <b class="num ${cls(sim.f5)}">${pctf(sim.f5)}</b> · חציון <b class="num ${cls(sim.f50)}">${pctf(sim.f50)}</b> · P95 <b class="num ${cls(sim.f95)}">${pctf(sim.f95)}</b></div></div>
+    <div class="pb-card"><div class="pb-h"><span class="step">03</span> הירידה המקסימלית ב-10,000 עתידים</div><canvas id="mcD" style="width:100%;height:110px"></canvas>
+      <div class="tiny">חציון <b class="num">${(sim.dd50 * 100).toFixed(1)}%</b> · במקרה הרע (P95) <b class="num down">${(sim.dd95 * 100).toFixed(1)}%</b></div></div>
+    <div class="pb-card"><div class="pb-h"><span class="step">04</span> רצף ההפסדים הארוך ביותר</div><canvas id="mcS" style="width:100%;height:100px"></canvas>
+      <div class="tiny">ב-95% מהעתידים: עד <b class="num">${sim.st95}</b> הפסדים ברצף. תתכונן לזה מראש.</div></div>
+    <div class="pb-card ${luckOk ? "ok" : "bad"}"><div class="pb-h"><span class="step">05</span> מנצח או <span class="hl">בר מזל?</span></div>
+      <div class="small">${m.luckP == null ? "אין מבחן מזל לבדיקה הזו." : `מבחן jesse (2,000 סימולציות): <b class="num">p=${m.luckP}</b> — ${luckOk ? "✅ קשה להסביר את התוצאה במזל." : m.luckP < 0.1 ? "⚠️ גבולי: ייתכן שזה מזל." : "❌ התוצאה לא שונה ממזל."}`}</div></div>
+    <div class="pb-card"><div class="pb-h"><span class="step">06</span> צינור ההחלטה</div>
+      <div class="pipe"><span class="pp ok">בקטסט + עמלות</span>→<span class="pp ${mcOk ? "ok" : "bad"}">מונטה-קרלו</span>→<span class="pp ${luckOk ? "ok" : "bad"}">מבחן מזל</span>→<span class="pp ${mcOk && luckOk ? "go" : "bad"}">${mcOk && luckOk ? "דמו ✓" : "חזרה למחקר"}</span></div></div>
+    <div class="pb-take"><b>💡 שורה תחתונה:</b> הבקטסט הוא מסלול אחד. תכנן לפי ה-P5 והירידה של P95, לא לפי היום הכי טוב של הבקטסט.<div class="tiny muted" style="margin-top:6px">⚠️ הסימולציה מניחה שהעתיד דומה לעסקאות שנבדקו (חצי שנה, ${m.rets.length} עסקאות). שוק שמשתנה יכול לשבור את זה. תוצאה ב-${sim.N} עסקאות דורשת לעקוב אחרי הרבה מטבעות.</div></div>`;
+  $("#sheet").classList.remove("hidden");
+  requestAnimationFrame(() => {
+    MC.fan($("#mcFan"), sim, actual.length > 2 ? actual : null);
+    MC.gauge($("#mcG1"), sim.positive, "#22c55e"); MC.gauge($("#mcG2"), sim.ruin25, "#ef4444");
+    MC.hist($("#mcF"), sim.final, "rgba(59,130,246,.75)", 30, v => (v * 100).toFixed(0) + "%", [[sim.f5, "P5", "#ef4444"], [sim.f50, "P50", "#e6edf6"], [sim.f95, "P95", "#22c55e"]]);
+    MC.hist($("#mcD"), sim.mdd, "rgba(239,68,68,.7)", 26, v => (v * 100).toFixed(0) + "%", [[sim.dd95, "P95", "#fca5a5"]]);
+    MC.hist($("#mcS"), sim.streak, "rgba(167,139,250,.75)", Math.min(24, Math.max(...sim.streak) + 1), v => Math.round(v));
+  });
+}
 
 async function saveSettings() { await api("/api/settings", { method: "POST", body: JSON.stringify({ account: +$("#acc").value, risk: +$("#risk").value, lev: +$("#lev").value }) }); render(); }
 async function toggleSpec(id, on) {
@@ -223,7 +296,7 @@ async function openSig(id) {
       <a class="btn" style="display:block;text-align:center;text-decoration:none;margin-top:8px" href="${bybitUrl(s)}" target="_blank" rel="noopener">פתח ב-Bybit ↗</a></div>
     <div class="card tiny muted">נוצר ${when(s.ts)} מנר ${esc(s.bar_time)} · אסטרטגיה ${esc(s.strategy)}${c.oi ? ` · OI <span class="num">${usd(c.oi)}</span>` : ""}
       · נפח 24ש׳ <span class="num">${usd(c.turnover)}</span></div>
-    <div class="btns"><button class="btn ghost" onclick="S.chartSig=${id};closeSheet();setTab('chart')">הצג בגרף</button></div>`;
+    <div class="btns"><button class="btn ghost" onclick="S.chartSig=${id};S.chartTf=null;closeSheet();setTab('chart')">הצג בגרף</button></div>`;
   $("#sheet").classList.remove("hidden");
 }
 function closeSheet() { $("#sheet").classList.add("hidden"); }
