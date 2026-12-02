@@ -47,7 +47,8 @@ function sigCard(s) {
       <span class="num ${cls(R)}">${R >= 0 ? "+" : ""}${R.toFixed(2)}R</span></div>` :
       `<div class="row small" style="margin-top:8px"><span class="muted">יציאה <span class="num">${fmt(s.exit_px)}</span> · ${when(s.exit_ts)}</span>
       <b class="num ${cls(s.r_mult)}">${s.r_mult >= 0 ? "+" : ""}${(s.r_mult ?? 0).toFixed(2)}R נטו</b></div>`}
-    <div class="ctx"><span>סיכון <b class="num">${usd(z.risk_usd)}</b> · עסקה <span class="num">${usd(z.notional)}</span>${s.market === "futures" ? ` · מרווח <span class="num">${usd(z.margin)}</span>` : ""}</span>
+    <div class="ctx"><span>ביעד <b class="num up">+${usd(z.win_net)}</b> · בסטופ <b class="num down">−${usd(z.loss_net)}</b> · עמלות ~<span class="num">${usd(z.fees_rt)}</span></span>
+      <span>עסקה <span class="num">${usd(z.notional)}</span>${s.market === "futures" ? ` · מרווח <span class="num">${usd(z.margin)}</span>` : ""}</span>
       ${c.funding != null ? `<span>מימון <span class="num">${c.funding.toFixed(3)}%</span></span>` : ""}
       ${c.long_ratio != null ? `<span>לונגים <span class="num">${Math.round(c.long_ratio * 100)}%</span></span>` : ""}
       <span>24ש׳ <span class="num ${cls(c.chg24)}">${pct(c.chg24)}</span></span></div>
@@ -101,19 +102,45 @@ async function renderChart() {
   const s = S.chartSig ? act.find(x => x.id === S.chartSig) : null;
   const sym = s ? s.symbol : (S.chartSym || "BTCUSDT"), mk = s ? s.market : (S.chartMk || "futures");
   if (!S.chartTf) S.chartTf = s ? ({ "4h": "1h", "1h": "15min" }[s.tf] || "5min") : "1h";
-  setTimeout(() => drawChart(s, sym, mk), 0);
-  return `<div class="row" style="gap:6px;margin-bottom:8px"><input id="csym" placeholder="מטבע (למשל SOL)" value="${esc(sym.replace(/USDT$/, ""))}" style="flex:1">
+  const tv = S.chartMode === "tv";
+  setTimeout(() => tv ? drawTV(sym, mk) : drawChart(s, sym, mk), 0);
+  return `<div class="seg"><button class="${!tv ? "on" : ""}" onclick="S.chartMode='own';render()">🎯 עם כניסה/סטופ/יעד</button>
+      <button class="${tv ? "on" : ""}" onclick="S.chartMode='tv';render()">📊 TradingView מלא</button></div>
+    <div class="row" style="gap:6px;margin-bottom:8px"><input id="csym" placeholder="מטבע (למשל SOL)" value="${esc(sym.replace(/USDT$/, ""))}" style="flex:1">
       <select id="cmk" style="width:auto"><option value="futures">פיוצ'רס</option><option value="spot" ${mk === "spot" ? "selected" : ""}>ספוט</option></select>
       <button class="btn" style="padding:10px 14px" onclick="S.chartSym=$('#csym').value.trim().toUpperCase();S.chartMk=$('#cmk').value;S.chartSig=null;render()">הצג</button></div>
     <div class="chips">${CHART_TFS.map(([t, n]) => `<button class="${t === S.chartTf ? "on" : ""}" onclick="S.chartTf='${t}';render()">${n}</button>`).join("")}
       <button class="${S.chartEma ? "on" : ""}" onclick="S.chartEma=!S.chartEma;render()">EMA 20/200</button></div>
     ${s ? `<div class="small" style="margin-bottom:6px"><b>${esc(s.symbol)}</b> · ${MKT[s.market]} · ${s.side > 0 ? "▲ לונג" : "▼ שורט"} · ${esc(s.style_he)} ${esc(s.tf)} · ${RES[s.status]}</div>`
       : `<div class="small" style="margin-bottom:6px"><b>${esc(sym)}</b> · ${MKT[mk]}</div>`}
-    <div id="chart" style="height:62vh;min-height:360px"></div>
+    <div id="chartWrap" style="position:relative">
+      <button class="fsbtn" onclick="chartFull()" title="מסך מלא">⛶</button>
+      <div id="chart" style="height:calc(100vh - 250px);min-height:380px"></div></div>
     <div class="legend"><span><i style="background:#93c5fd"></i>כניסה</span><span><i style="background:#ef4444"></i>סטופ</span><span><i style="background:#22c55e"></i>יעד</span>${S.chartEma ? '<span><i style="background:#f59e0b"></i>EMA20</span><span><i style="background:#a78bfa"></i>EMA200</span>' : ""}</div>
     <h2>איתותים</h2><div class="chips" style="flex-wrap:wrap">${act.slice(0, 40).map(x => `<button class="${x.id === S.chartSig ? "on" : ""}" onclick="S.chartSig=${x.id};S.chartTf=null;render()">
       ${esc(x.symbol.replace(/USDT$/, ""))} ${x.side > 0 ? "▲" : "▼"} ${x.status === "active" ? "🟡" : RES[x.status].split(" ")[0]}</button>`).join("")}</div>`;
 }
+const TV_IV = { "1min": "1", "5min": "5", "15min": "15", "1h": "60", "4h": "240", "1d": "D" };
+function drawTV(sym, mk) {
+  const el = $("#chart"); if (!el) return;
+  el.innerHTML = '<div id="tvchart" style="height:100%"></div>';
+  const go = () => new TradingView.widget({ container_id: "tvchart", autosize: true, symbol: "BYBIT:" + sym + (mk === "futures" ? ".P" : ""),
+    interval: TV_IV[S.chartTf] || "15", timezone: "Asia/Jerusalem", theme: "dark", style: "1", locale: "he_IL",
+    toolbar_bg: "#0b0f17", enable_publishing: false, allow_symbol_change: true, hide_side_toolbar: false, withdateranges: true,
+    studies: S.chartEma ? ["MAExp@tv-basicstudies", "Volume@tv-basicstudies"] : ["Volume@tv-basicstudies"] });
+  if (window.TradingView) return go();
+  const sc = document.createElement("script"); sc.src = "https://s3.tradingview.com/tv.js"; sc.onload = go;
+  sc.onerror = () => { el.innerHTML = '<div class="empty">לא הצלחתי לטעון את TradingView (בדוק אינטרנט).</div>'; };
+  document.head.appendChild(sc);
+}
+async function chartFull() {
+  const w = $("#chartWrap"); if (!w) return;
+  try {
+    if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+    await w.requestFullscreen(); try { await screen.orientation.lock("landscape"); } catch (e) { }
+  } catch (e) { w.classList.toggle("pseudo-fs"); }
+}
+document.addEventListener("fullscreenchange", () => { const c = $("#chart"); if (c) c.style.height = document.fullscreenElement ? "100vh" : "calc(100vh - 250px)"; });
 function ema(vals, n) { const k = 2 / (n + 1); let e = null; return vals.map(v => (e = e == null ? v : v * k + e * (1 - k))); }
 async function drawChart(s, sym, mk) {
   const el = $("#chart"); if (!el || !window.LightweightCharts) return;
@@ -163,7 +190,11 @@ async function renderSettings() {
   const [st, dm] = await Promise.all([api("/api/status"), api("/api/demo").catch(() => ({ connected: false, reason: "—" }))]); const s = st.settings;
   return `<div class="card"><b>גודל עסקה</b><div class="tiny muted" style="margin:4px 0 10px">כל איתות מחשב כמה לשים כך שבסטופ תפסיד רק את אחוז הסיכון.</div>
     <label class="small">סכום החשבון ($)</label><input id="acc" type="number" inputmode="decimal" value="${s.account}">
-    <label class="small" style="display:block;margin-top:8px">סיכון לכל איתות (%)</label><input id="risk" type="number" step="0.1" inputmode="decimal" value="${s.risk}">
+    <label class="small" style="display:block;margin-top:8px">איך לקבוע סיכון לעסקה</label>
+    <div class="seg" style="margin:4px 0"><button class="${s.risk_mode !== "usd" ? "on" : ""}" onclick="saveSettings({risk_mode:'pct'})">אחוז מהחשבון</button><button class="${s.risk_mode === "usd" ? "on" : ""}" onclick="saveSettings({risk_mode:'usd'})">סכום קבוע בדולרים</button></div>
+    ${s.risk_mode === "usd" ? `<label class="small">כמה דולר להפסיד בסטופ</label><input id="riskusd" type="number" step="1" inputmode="decimal" value="${s.risk_usd}">
+      <div class="tiny muted">למשל 12$: ביעד של 2R–3R הרווח יהיה בערך 24$–36$ פחות עמלות. כל איתות מראה את הסכום המדויק נטו.</div>`
+    : `<label class="small">סיכון לכל איתות (%)</label><input id="risk" type="number" step="0.1" inputmode="decimal" value="${s.risk}">`}
     <label class="small" style="display:block;margin-top:8px">מינוף מקסימלי בפיוצ'רס</label><input id="lev" type="number" inputmode="numeric" value="${s.lev}">
     <div class="btns"><button class="btn" onclick="saveSettings()">שמור</button></div></div>
     <div class="card"><div class="row"><b>🧪 חשבון דמו של Bybit</b><span class="chip ${dm.connected ? "pass" : ""}">${dm.connected ? "מחובר" : "לא מחובר"}</span></div>
@@ -301,7 +332,10 @@ async function saveDemo() {
 }
 async function forgetDemo() { if (confirm("לנתק את חשבון הדמו ולמחוק את המפתחות מהטאבלט?")) { await api("/api/demo/keys", { method: "DELETE" }); render(); } }
 
-async function saveSettings() { await api("/api/settings", { method: "POST", body: JSON.stringify({ account: +$("#acc").value, risk: +$("#risk").value, lev: +$("#lev").value }) }); render(); }
+async function saveSettings(extra) {
+  const b = Object.assign({ account: +$("#acc").value, lev: +$("#lev").value }, $("#risk") ? { risk: +$("#risk").value } : {}, $("#riskusd") ? { risk_usd: +$("#riskusd").value } : {}, extra || {});
+  await api("/api/settings", { method: "POST", body: JSON.stringify(b) }); render();
+}
 async function toggleExp(id, on) {
   if (!on && !confirm("האסטרטגיה הזו הפסידה בבדיקות. להפעיל אותה לתרגול בדמו בלבד?")) return;
   const st = await api("/api/status"); let e = st.settings.experimental_on.filter(x => x !== id); if (!on) e.push(id);

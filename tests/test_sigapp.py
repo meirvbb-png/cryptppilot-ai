@@ -57,10 +57,13 @@ def test_issue_rules():
 
 def test_position_size_risk_and_caps():
     st = dict(account=1000, risk=1.0, lev=5)
-    z = SV._size(dict(entry=100, sl=98, market="futures"), st)
+    z = SV._size(dict(entry=100, sl=98, tp=106, market="futures"), st)
     assert z["risk_usd"] == pytest.approx(10) and z["qty"] == pytest.approx(5) and not z["capped"]
-    z = SV._size(dict(entry=100, sl=99.9, market="spot"), st)                       # tiny stop: cash cap
+    assert 29 < z["win_net"] < 30 and 10.5 < z["loss_net"] < 11 and 0.5 < z["fees_rt"] < 1   # $30 gross, fees on $500
+    z = SV._size(dict(entry=100, sl=99.9, tp=100.3, market="spot"), st)             # tiny stop: cash cap
     assert z["capped"] and z["notional"] == pytest.approx(1000) and z["risk_usd"] < 10
+    z = SV._size(dict(entry=100, sl=99, tp=103, market="futures"), dict(st, risk_mode="usd", risk_usd=12))
+    assert z["risk_usd"] == pytest.approx(12) and 34 < z["win_net"] < 36           # fixed $12 risk, 3R target
 
 
 def test_strategy_exit_closes_signal():

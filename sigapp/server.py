@@ -77,20 +77,26 @@ def manifest():
 
 def _settings():
     return dict(account=db.get_setting("account", 1000.0), risk=db.get_setting("risk", 1.0),
+                risk_mode=db.get_setting("risk_mode", "pct"), risk_usd=db.get_setting("risk_usd", 12.0),
                 lev=db.get_setting("lev", 5), disabled=db.get_setting("disabled", []),
                 experimental_on=db.get_setting("experimental_on", []))
 
 
 def _size(s, st):
-    risk_usd = st["account"] * st["risk"] / 100
+    risk_usd = st["risk_usd"] if st.get("risk_mode") == "usd" else st["account"] * st["risk"] / 100
     dist = abs(s["entry"] - s["sl"])
     qty = risk_usd / dist if dist > 0 else 0
     notional = qty * s["entry"]
     cap = st["account"] * (st["lev"] if s["market"] == "futures" else 1)
     if notional > cap:                                   # leverage / cash cap
         notional = cap; qty = notional / s["entry"]
+    f = C.FEES[s["market"]]
+    fee_in = notional * (f["taker"] + C.SLIP)
+    win = qty * abs(s["tp"] - s["entry"]) - fee_in - qty * s["tp"] * f["maker"]
+    loss = qty * dist + fee_in + qty * s["sl"] * (f["taker"] + C.SLIP)
     return dict(qty=qty, notional=notional, margin=notional / (st["lev"] if s["market"] == "futures" else 1),
-                risk_usd=qty * dist, capped=notional >= cap - 1e-9)
+                risk_usd=qty * dist, capped=notional >= cap - 1e-9, win_net=win, loss_net=loss,
+                fees_rt=fee_in + qty * s["sl"] * (f["taker"] + C.SLIP))
 
 
 def _view(s, st):
@@ -176,7 +182,9 @@ def market():
 @app.post("/api/settings")
 async def set_settings(request: Request):
     b = await request.json()
-    for k, lo, hi in (("account", 10, 10_000_000), ("risk", 0.1, 5), ("lev", 1, 20)):
+    if b.get("risk_mode") in ("pct", "usd"):
+        db.set_setting("risk_mode", b["risk_mode"])
+    for k, lo, hi in (("account", 10, 10_000_000), ("risk", 0.1, 5), ("lev", 1, 20), ("risk_usd", 1, 100_000)):
         if k in b:
             db.set_setting(k, max(lo, min(hi, float(b[k]))))
     if "disabled" in b:
