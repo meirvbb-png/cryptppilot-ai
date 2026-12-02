@@ -109,7 +109,11 @@ def hb_stat_arb(df, tf, lookback=100, z_in=2.0, sl_z=1.5, tp_z=2.0, hold=96):
                  exit_l=back, exit_s=back)
 
 
+from .ict import ict_checklist  # noqa: E402  (user's ICT/SMC checklist)
+
 REGISTRY = {
+    "ICT_Checklist": (ict_checklist, dict(tf=["5min"], rr=[2.0, 3.0], min_sl_pct=[0.002, 0.004],
+                                         htf=["1h", "4h"], hold=[288])),
     "HB_Bollinger": (hb_bollinger, dict(tf=["15min", "1h"], bb_len=[50, 100], bb_std=[2.0, 2.5],
                                         sl_atr=[2.0, 3.0], tp_atr=[1.5, 3.0], hold=[24, 72])),
     "HB_MACD_BB": (hb_macd_bb, dict(tf=["15min", "1h"], bb_len=[50, 100], bb_std=[2.0],

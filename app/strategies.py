@@ -25,8 +25,13 @@ BOTS = [
          params=dict(thr=0.5, sl_atr=2.0, tp_atr=4.0, hold=30, train_days=90, retrain_days=7),
          bench=dict(pf=0.81, win=35.5, net=-6.4, sharpe=-0.72, mdd=-14.5, trades_year=61, verdict="נכשלה (ניסיוני)"),
          desc="LightGBM מסווג הסתברותי (האם היעד יושג לפני הסטופ), אימון מחדש שבועי, סינון חריגות DI."),
+    dict(id="bot5", name="בוט 5 · צ'קליסט ICT", strategy="ICT_Checklist", tf="5min",
+         params=dict(rr=3.0, min_sl_pct=0.004, htf="4h", hold=288),
+         bench=dict(pf=2.03, win=45.8, net=0.8, sharpe=0.21, mdd=-4.5, trades_year=7, verdict="לא מוכחת (מעט עסקאות)"),
+         desc="הצ'קליסט שלך, 6/6: סוויפ נזילות 4h/יום קודם, MSS ב-5m, בלוק שובר (BB), FVG על ה-BB, "
+              "דיסקאונט/פרימיום יומי ושל התנועה. כניסה בחזרה לאזור, סטופ מתחת לסוויפ, יעד 3R."),
 ]
-TF_MIN = {"1h": 60, "4h": 240}
+TF_MIN = {"5min": 5, "1h": 60, "4h": 240}
 
 # native LightGBM parameters equivalent to research/bt/ml.py LGB (LGBMClassifier) - no scikit-learn needed
 _LGB_NATIVE = dict(objective="binary", learning_rate=RML.LGB["learning_rate"], num_leaves=RML.LGB["num_leaves"],
@@ -55,7 +60,8 @@ def _last(a, k):
 
 
 class RuleAdapter:
-    FUN = {"Donchian_TSMOM": RS.donchian, "EMA_Cross_TSMOM": RS.ema_cross, "OrderFlow_Mom": RS.flow_momentum}
+    FUN = {"Donchian_TSMOM": RS.donchian, "EMA_Cross_TSMOM": RS.ema_cross, "OrderFlow_Mom": RS.flow_momentum,
+           "ICT_Checklist": RS.ict_checklist}
 
     def __init__(self, strategy, tf, params):
         self.f = self.FUN[strategy]; self.tf = tf; self.p = params

@@ -35,6 +35,7 @@ function renderHeader(ov) {
   $("#wsTxt").textContent = ws === "connected" ? "מחובר ל-Bybit (חי)" : "מתחבר מחדש…";
   const modes = [...new Set(ov.bots.map(b => b.mode_he))];
   $("#modeAll").textContent = modes.join(" / ");
+  $("#nBots").textContent = ov.bots.length;
   $("#prices").innerHTML = Object.entries(ov.prices).map(([s, p]) => {
     const r = ov.regimes?.[s]?.regime; return `<div class="px"><b>${SYM[s] || s}</b> <span class="num">${fmtPx(p, s)}</span>${r ? ` <span class="muted tiny">${esc(r)}</span>` : ""}</div>`;
   }).join("");
