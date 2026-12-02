@@ -8,12 +8,13 @@ yes | pkg install -y proot-distro >/dev/null 2>&1
 proot-distro list 2>/dev/null | grep -q "debian.*installed" || proot-distro install debian
 proot-distro login debian -- bash -c '
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq && apt-get install -y -qq python3 python3-venv git libgomp1 ca-certificates >/dev/null
+apt-get update -qq && apt-get install -y -qq python3 python3-venv git libgomp1 ca-certificates nodejs npm >/dev/null
 cd /root
 [ -d cryptppilot-ai ] || git clone -q --depth 1 -b claude/computer-check-optimization-l2lweg https://github.com/meirvbb-png/cryptppilot-ai.git
 cd cryptppilot-ai && git pull -q || true
 [ -x .venv/bin/python ] || python3 -m venv .venv
 .venv/bin/pip install -q --disable-pip-version-check -r requirements.txt && cp requirements.txt .venv/installed.txt
+(cd pinelab && npm install --silent --no-audit --no-fund) || echo "Pine Lab: npm install failed"
 [ -f .env ] || cp .env.example .env
 sed -i "/^HOST=/d; s/^APP_TOKEN=.*/APP_TOKEN=/" .env && echo "HOST=127.0.0.1" >> .env
 [ -f sigapp.env ] || printf "SIG_HOST=127.0.0.1\nSIG_MIN_TURNOVER_FUT=1000000\nSIG_MIN_TURNOVER_SPOT=200000\n" > sigapp.env'

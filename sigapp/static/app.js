@@ -129,11 +129,66 @@ async function renderSettings() {
     ${st.specs.map(x => `<div class="card small"><div class="row"><b>${esc(x.style_he)} · ${esc(x.tf)} · ${esc(x.strategy)}</b>
       <span class="chip ${x.verdict === "pass" ? "pass" : x.verdict === "marginal" ? "warn" : "fail"}">${{ pass: "עברה", marginal: "גבולית", fail: "נכשלה" }[x.verdict]}</span></div>
       <div class="tiny muted" style="margin-top:4px">${esc(x.desc || "")}</div>
-      ${x.bench && x.bench.oos_avg_r != null ? `<div class="tiny" style="margin-top:4px">בדיקה על ${x.bench.coins} מטבעות, חצי שנה אחרונה: ${x.bench.trades} עסקאות · ממוצע <span class="num ${cls(x.bench.oos_avg_r)}">${x.bench.oos_avg_r}R</span> · רווחי ב-${x.bench.pct_coins_profit}% מהמטבעות</div>` : ""}
+      ${x.bench && x.bench.oos_avg_r != null ? `<div class="tiny" style="margin-top:4px">בדיקה על ${x.bench.coins} מטבעות, חצי שנה אחרונה: ${x.bench.trades} עסקאות · ממוצע <span class="num ${cls(x.bench.oos_avg_r)}">${x.bench.oos_avg_r}R</span> · רווחי ב-${x.bench.pct_coins_profit}% מהמטבעות${x.bench.luck_p != null ? ` · ${luckTxt(x.bench.luck_p)}` : ""}</div>` : ""}
+      ${x.pine ? `<div class="btns"><button class="btn red" onclick="removePine('${x.id}')">מחק סקריפט</button></div>` : ""}
       ${x.verdict !== "fail" ? `<div class="btns"><button class="btn ${x.on ? "ghost" : "green"}" onclick="toggleSpec('${x.id}',${x.on})">${x.on ? "כבה" : "הפעל"}</button></div>` : '<div class="tiny muted" style="margin-top:6px">לא מפיקה איתותים: הפסידה בבדיקות.</div>'}</div>`).join("")}
     <div class="card tiny muted">צמדים שנסרקים: ${st.universe.futures || 0} פיוצ'רס, ${st.universe.spot || 0} ספוט (נזילים בלבד, בלי מניות/סחורות/מטבעות יציבים).
     ${st.errors.length ? "<br>שגיאות אחרונות: " + st.errors.map(esc).join(" · ") : ""}</div>`;
 }
+const luckTxt = p => p == null ? "" : `מבחן מזל (jesse) p=<span class="num">${p}</span> ${p < 0.05 ? "✅ לא מזל" : p < 0.1 ? "⚠️ גבולי" : "❌ לא שונה ממזל"}`;
+async function removePine(id) { if (confirm("למחוק את הסקריפט מהסריקה? האיתותים שכבר נוצרו נשארים ביומן.")) { await api("/api/pine/" + id, { method: "DELETE" }); render(); } }
+
+// ---------- Pine Lab ----------
+const VERD = { pass: ["pass", "✅ עבר"], marginal: ["warn", "⚠️ גבולי"], fail: ["fail", "❌ נכשל"], few: ["warn", "מעט מדי עסקאות"], error: ["fail", "שגיאה"] };
+const LSTAT = { queued: "בתור…", data: "מוריד נתונים מ-Bybit…", testing: "מריץ את הסקריפט ובודק…", done: "הסתיים", error: "שגיאה" };
+async function renderLab() {
+  const [runs, ex] = await Promise.all([api("/api/lab"), S.labSrc ? null : api("/api/lab/example")]);
+  if (!S.labSrc) S.labSrc = ex.source;
+  if (runs.some(r => !["done", "error"].includes(r.status))) setTimeout(() => S.tab === "lab" && render(), 4000);
+  return `<div class="card small"><b>🧪 מעבדת Pine</b><div class="tiny muted" style="margin-top:4px">
+    הדבק אינדיקטור מ-TradingView (Pine v5/v6). הסקריפט צריך לצייר <b>plot</b> בשם <code>"LONG"</code> ו/או <code>"SHORT"</code> (1 = איתות בנר שנסגר).
+    אפשר גם <code>"SL"</code>/<code>"TP"</code> כמחיר הסטופ/היעד; אחרת לפי ATR. המעבדה מריצה אותו (PineTS) על היסטוריה אמיתית של Bybit,
+    בודקת עם עמלות על חצי ראשון/שני, ומריצה מבחן מזל של jesse.</div></div>
+    <input id="lname" placeholder="שם הסקריפט" value="${esc(S.labName || "")}" style="margin-bottom:8px">
+    <textarea id="lsrc" class="code" spellcheck="false">${esc(S.labSrc)}</textarea>
+    <div class="grid2" style="margin-top:8px">
+      <div><label class="tiny muted">טיים פריים</label><select id="ltf">${["4h", "1h", "15min", "5min"].map(t => `<option ${t === (S.labTf || "4h") ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+      <div><label class="tiny muted">שוק</label><select id="lmk"><option value="futures">פיוצ'רס (לונג+שורט)</option><option value="spot" ${S.labMk === "spot" ? "selected" : ""}>ספוט (לונג)</option></select></div>
+      <div><label class="tiny muted">סטופ (×ATR)</label><input id="lsl" type="number" step="0.5" value="${S.labSl ?? 2}"></div>
+      <div><label class="tiny muted">יעד (×ATR)</label><input id="ltp" type="number" step="0.5" value="${S.labTp ?? 6}"></div>
+      <div><label class="tiny muted">זמן מקסימלי (נרות)</label><input id="lhold" type="number" value="${S.labHold ?? 100}"></div>
+      <div><label class="tiny muted">מספר מטבעות</label><input id="lcoins" type="number" value="${S.labCoins ?? 20}"></div>
+    </div>
+    <div class="btns"><button class="btn green" onclick="runLab()">▶ הרץ בדיקה</button></div>
+    <h2>בדיקות אחרונות</h2>${runs.length ? runs.map(labCard).join("") : '<div class="muted small">עוד לא הרצת בדיקות.</div>'}`;
+}
+function labCard(r) {
+  const q = r.request, res = r.result, s = res && res.summary;
+  const v = s ? VERD[s.verdict] || ["", s.verdict] : null;
+  return `<div class="card small"><div class="row"><b>${esc(r.name)}</b>${v ? `<span class="chip ${v[0]}">${v[1]}</span>` : `<span class="chip">${LSTAT[r.status] || r.status}</span>`}</div>
+    <div class="tiny muted">${q.tf} · ${MKT[q.market]} · סטופ <bdi>${q.sl_atr}×ATR</bdi> · יעד <bdi>${q.tp_atr}×ATR</bdi> · ${when(r.ts)}</div>
+    ${r.error ? `<div class="tiny" style="color:var(--red);margin-top:6px">${esc(r.error)}</div>` : ""}
+    ${s ? `<div class="stat-grid" style="margin-top:8px">
+      <div class="kpi"><div class="l">חצי ראשון</div><div class="v num ${cls(s.is_mean)}">${pct(s.is_mean)}</div></div>
+      <div class="kpi"><div class="l">חצי שני</div><div class="v num ${cls(s.oos_mean)}">${pct(s.oos_mean)}</div></div>
+      <div class="kpi"><div class="l">מטבעות ברווח</div><div class="v num">${s.pct_coins_profit}%</div></div>
+      <div class="kpi"><div class="l">לעסקה</div><div class="v num ${cls(s.oos_avg_r)}">${s.oos_avg_r ?? "—"}R</div></div></div>
+      <div class="tiny" style="margin-top:6px">${s.coins} מטבעות · ${s.oos_trades} עסקאות בחצי השני · ${res.seconds} שנ׳${s.luck ? " · " + luckTxt(s.luck.p_value) : ""}</div>
+      <details><summary>לפי מטבע</summary><table><tr><th>מטבע</th><th>איתותים</th><th>חצי 1</th><th>חצי 2</th><th>עסקאות</th></tr>
+        ${res.rows.map(x => x.error ? `<tr><td>${esc(x.symbol)}</td><td colspan="4" class="tiny">${esc(x.error)}</td></tr>` : `<tr><td>${esc(x.symbol.replace(/USDT$/, ""))}</td><td class="num">${x.signals}</td>
+        <td class="num ${cls(x.is.net_pct)}">${pct(x.is.net_pct)}</td><td class="num ${cls(x.oos.net_pct)}">${pct(x.oos.net_pct)}</td><td class="num">${x.oos.trades}</td></tr>`).join("")}</table></details>
+      ${["pass", "marginal"].includes(s.verdict) ? `<div class="btns"><button class="btn" onclick="activateLab(${r.id})">📣 הפעל כאיתותים חיים</button></div>` : ""}` : ""}
+    <div class="btns"><button class="btn ghost" onclick="loadLab(${r.id})">טען את הקוד לעריכה</button></div></div>`;
+}
+function labForm() { S.labSrc = $("#lsrc").value; S.labName = $("#lname").value; S.labTf = $("#ltf").value; S.labMk = $("#lmk").value; S.labSl = +$("#lsl").value; S.labTp = +$("#ltp").value; S.labHold = +$("#lhold").value; S.labCoins = +$("#lcoins").value; }
+async function runLab() {
+  labForm();
+  await api("/api/lab", { method: "POST", body: JSON.stringify({ source: S.labSrc, name: S.labName || "סקריפט Pine", tf: S.labTf, market: S.labMk, sl_atr: S.labSl, tp_atr: S.labTp, hold: S.labHold, coins: S.labCoins }) });
+  render();
+}
+async function loadLab(id) { const r = await api("/api/lab/" + id); const q = r.request; Object.assign(S, { labSrc: q.source, labName: q.name, labTf: q.tf, labMk: q.market, labSl: q.sl_atr, labTp: q.tp_atr, labHold: q.hold, labCoins: q.coins }); render(); window.scrollTo(0, 0); }
+async function activateLab(id) { try { await api(`/api/lab/${id}/activate`, { method: "POST" }); alert("הסקריפט נוסף לסריקה החיה. איתותים יופיעו בסגירת הנר הבא."); setTab("live"); } catch (e) { alert("לא ניתן להפעיל: " + e.message); } }
+
 async function saveSettings() { await api("/api/settings", { method: "POST", body: JSON.stringify({ account: +$("#acc").value, risk: +$("#risk").value, lev: +$("#lev").value }) }); render(); }
 async function toggleSpec(id, on) {
   const st = await api("/api/status"); let d = st.settings.disabled.filter(x => x !== id); if (on) d.push(id);
@@ -169,7 +224,7 @@ async function header() {
   } catch (e) { $("#dot").className = "dot bad"; $("#hdrScan").textContent = "אין חיבור לשרת"; }
 }
 async function render() {
-  const f = { live: renderLive, journal: renderJournal, chart: renderChart, market: renderMarket, settings: renderSettings }[S.tab];
+  const f = { live: renderLive, journal: renderJournal, chart: renderChart, lab: renderLab, market: renderMarket, settings: renderSettings }[S.tab];
   try { $("#view").innerHTML = await f(); } catch (e) { $("#view").innerHTML = `<div class="empty">שגיאה בטעינה (${esc(e.message)}). מנסה שוב…</div>`; }
 }
 function setTab(t) { S.tab = t; document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === t)); render(); }

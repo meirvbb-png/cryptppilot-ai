@@ -13,26 +13,27 @@ log = logging.getLogger("signals")
 
 # Strategies that passed research/run_signals.py (see SIGNALS_REPORT.md). verdict: "pass" | "marginal" | "fail".
 # Only "pass"/"marginal" are scanned; "fail" styles are listed in the app with their test result and no signals.
-def _b(coins, trades, avg_r, prof, is_pct, oos_pct):
-    return dict(coins=coins, trades=trades, oos_avg_r=avg_r, pct_coins_profit=prof, is_pct=is_pct, oos_pct=oos_pct)
+def _b(coins, trades, avg_r, prof, is_pct, oos_pct, luck_p=None):
+    return dict(coins=coins, trades=trades, oos_avg_r=avg_r, pct_coins_profit=prof, is_pct=is_pct, oos_pct=oos_pct, luck_p=luck_p)
 
 
-SPECS = [   # research/SIGNALS_REPORT.md - 59 coins, params chosen on the first 6 months, results = last 6 months
+SPECS = [   # research/SIGNALS_REPORT.md - 59 coins, params chosen on the first 6 months, results = last 6 months;
+            # luck_p = jesse stationary-bootstrap p-value of the out-of-sample position returns (< 0.05 = unlikely luck)
     dict(id="swing_donchian_fut", style="swing", strategy="Donchian_TSMOM", tf="4h", markets=["futures"],
-         params=dict(n=55, sl_atr=2.0, tp_atr=10.0, hold=300, trend=200), verdict="pass",
-         bench=_b(59, 1016, 0.12, 56, 1.7, 2.0),
+         params=dict(n=55, sl_atr=2.0, tp_atr=10.0, hold=300, trend=200), verdict="marginal",
+         bench=_b(59, 1016, 0.12, 56, 1.7, 2.0, 0.82),
          desc="פריצת ערוץ 55 נרות 4h בכיוון EMA200, לונג ושורט. סטופ 2×ATR, יעד 10×ATR, יציאה גם בשבירת ערוץ 27 נרות נגדי."),
     dict(id="swing_ema_fut", style="swing", strategy="EMA_Cross_TSMOM", tf="4h", markets=["futures"],
          params=dict(fast=20, slow=200, sl_atr=2.0, tp_atr=10.0, hold=300), verdict="marginal",
-         bench=_b(59, 446, 0.10, 54, 1.7, 0.8),
+         bench=_b(59, 446, 0.10, 54, 1.7, 0.8, 0.058),
          desc="חציית EMA20/EMA200 על 4h, לונג ושורט. סטופ 2×ATR, יעד 10×ATR, יציאה בחצייה נגדית."),
     dict(id="swing_donchian_spot", style="swing", strategy="Donchian_TSMOM", tf="4h", markets=["spot"],
          params=dict(n=55, sl_atr=3.0, tp_atr=6.0, hold=300, trend=100), verdict="marginal",
-         bench=_b(59, 605, 0.17, 61, -0.2, 1.8),
+         bench=_b(59, 605, 0.17, 61, -0.2, 1.8, 0.076),
          desc="פריצת ערוץ 55 נרות 4h מעל EMA100, קנייה בלבד. סטופ 3×ATR, יעד 6×ATR."),
     dict(id="swing_ema_spot", style="swing", strategy="EMA_Cross_TSMOM", tf="4h", markets=["spot"],
-         params=dict(fast=20, slow=200, sl_atr=2.0, tp_atr=10.0, hold=300), verdict="marginal",
-         bench=_b(59, 249, 0.31, 59, 0.3, 1.3),
+         params=dict(fast=20, slow=200, sl_atr=2.0, tp_atr=10.0, hold=300), verdict="pass",
+         bench=_b(59, 249, 0.31, 59, 0.3, 1.3, 0.013),
          desc="חציית EMA20 מעל EMA200 על 4h, קנייה בלבד. סטופ 2×ATR, יעד 10×ATR, יציאה בחצייה נגדית."),
     # tested and failed -> shown in the app with the result, never scanned
     dict(id="day_best", style="day", strategy="Trend_Pullback", tf="1h", markets=["futures", "spot"], params={},
@@ -142,15 +143,31 @@ def scan(spec, now=None):
     for market in spec["markets"]:
         uni = STATE["universe"].get(market) or []
         tk = STATE["tickers"].get(market) or {}
+        frames, meta = {}, {}
         for u in uni:
-            sym = u["symbol"]
             try:
-                df = B.klines(market, sym, spec["tf"], limit=400, now=now)
-                if df is None or len(df) < 260:
-                    continue
-                r = evaluate(spec, df)
-                t = tk.get(sym, {})
-                price = float(t.get("lastPrice") or df.close.iloc[-1])
+                df = B.klines(market, u["symbol"], spec["tf"], limit=400, now=now)
+                if df is not None and len(df) >= 260:
+                    frames[u["symbol"]] = df; meta[u["symbol"]] = u
+            except Exception as e:
+                STATE["errors"] = (STATE["errors"] + [f"{u['symbol']} {spec['tf']}: {e}"])[-20:]
+        if spec["strategy"] == "PINE":                    # one PineTS run for every coin
+            from . import pine
+            try:
+                results = pine.evaluate_many(spec, frames)
+            except Exception as e:
+                STATE["errors"] = (STATE["errors"] + [f"Pine {spec.get('name')}: {e}"])[-20:]; results = {}
+        else:
+            results = {}
+            for sym, df in frames.items():
+                try:
+                    results[sym] = evaluate(spec, df)
+                except Exception as e:
+                    STATE["errors"] = (STATE["errors"] + [f"{sym} {spec['tf']}: {e}"])[-20:]
+        for sym, r in results.items():
+            try:
+                u, t = meta[sym], tk.get(sym, {})
+                price = float(t.get("lastPrice") or frames[sym].close.iloc[-1])
                 if r["exit_l"] or r["exit_s"]:
                     exit_on_signal(spec, market, sym, r, price, time.time())
                 if r["sig"] == 0:
@@ -185,8 +202,14 @@ def refresh_tickers():
             STATE["errors"] = (STATE["errors"] + [f"tickers {m}: {e}"])[-20:]
 
 
+def all_specs():
+    from . import pine
+    return SPECS + pine.specs()
+
+
 def active_specs():
-    return [s for s in SPECS if s["verdict"] in ("pass", "marginal") and s["id"] not in (db.get_setting("disabled", []) or [])]
+    off = db.get_setting("disabled", []) or []
+    return [s for s in all_specs() if s["verdict"] in ("pass", "marginal") and s["id"] not in off]
 
 
 async def run():

@@ -1,0 +1,6 @@
+{
+  "name": "cryptopilot-pinelab",
+  "private": true,
+  "description": "Runs TradingView Pine Script indicators on Bybit data (PineTS, AGPL-3.0, used as an unmodified dependency for personal use)",
+  "dependencies": { "pinets": "0.13.1" }
+}

@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS signals(
 CREATE INDEX IF NOT EXISTS ix_sig_status ON signals(status);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_sig_bar ON signals(symbol, market, strategy, tf, bar_time);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS lab_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, status TEXT, name TEXT, request TEXT, result TEXT, error TEXT);
 """)
     _con.commit()
 

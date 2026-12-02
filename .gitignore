@@ -10,3 +10,4 @@ app_run.log
 .pytest_cache/
 signals_data/
 sigapp.env
+pinelab/node_modules/

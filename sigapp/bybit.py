@@ -96,3 +96,23 @@ def long_short(symbol):
         return float(r[0]["buyRatio"]) if r else None
     except Exception:
         return None
+
+
+def history(market, symbol, tf, bars, now=None):
+    """Up to `bars` closed candles, paging back 1000 at a time."""
+    now = now or time.time(); end = int(now * 1000); rows = {}
+    while len(rows) < bars:
+        r = get("/v5/market/kline", category=CAT[market], symbol=symbol, interval=IV[tf], end=end, limit=1000)["list"]
+        if not r:
+            break
+        for k in r:
+            rows[int(k[0])] = [float(v) for v in k[1:6]]
+        end = int(r[-1][0]) - TF_SEC[tf] * 1000
+        if len(r) < 1000:
+            break
+    t = np.array(sorted(x for x in rows if x / 1000 + TF_SEC[tf] <= now)[-bars:], dtype=np.int64)
+    if not len(t):
+        return None
+    a = np.array([rows[x] for x in t])
+    return pd.DataFrame(dict(open=a[:, 0], high=a[:, 1], low=a[:, 2], close=a[:, 3], volume=a[:, 4]),
+                        index=pd.to_datetime(t, unit="ms"))

@@ -6,7 +6,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from . import bybit as B, config as C, engine as E, store as db
+from . import bybit as B, config as C, engine as E, pine as P, store as db
 
 log = logging.getLogger("sigapp")
 STATIC = Path(__file__).parent / "static"
@@ -68,9 +68,9 @@ def _view(s, st):
 def status():
     return dict(started=E.STATE["started"], scanning=E.STATE["scanning"], last_scan=E.STATE["last_scan"],
                 universe={m: len(v) for m, v in E.STATE["universe"].items()}, errors=E.STATE["errors"][-5:],
-                specs=[dict(id=s["id"], style=s["style"], style_he=E.STYLE_HE[s["style"]], strategy=s["strategy"], tf=s["tf"],
+                specs=[dict(id=s["id"], style=s["style"], style_he=E.STYLE_HE[s["style"]], strategy=s.get("name") or s["strategy"], tf=s["tf"],
                             markets=s["markets"], verdict=s["verdict"], bench=s.get("bench", {}), desc=s.get("desc", ""),
-                            on=s["id"] not in _settings()["disabled"]) for s in E.SPECS],
+                            pine=s["strategy"] == "PINE", on=s["id"] not in _settings()["disabled"]) for s in E.all_specs()],
                 settings=_settings(), server_time=time.time())
 
 
@@ -137,3 +137,44 @@ async def set_settings(request: Request):
     if "disabled" in b:
         db.set_setting("disabled", [str(x) for x in b["disabled"]])
     return _settings()
+
+
+# ---------------- Pine Lab ----------------
+@app.get("/api/lab/example")
+def lab_example():
+
+    return dict(source=P.L.EXAMPLE)
+
+
+@app.post("/api/lab")
+async def lab_start(request: Request):
+    b = await request.json()
+    if not str(b.get("source", "")).strip():
+        raise HTTPException(400, "empty script")
+    return dict(id=P.start(b))
+
+
+@app.get("/api/lab")
+def lab_list():
+    return [P.run_view(r) for r in db.q("SELECT id,ts,status,name,request,result,error FROM lab_runs ORDER BY id DESC LIMIT 20")]
+
+
+@app.get("/api/lab/{rid}")
+def lab_get(rid: int):
+    r = db.q("SELECT * FROM lab_runs WHERE id=?", (rid,))
+    if not r:
+        raise HTTPException(404)
+    return P.run_view(r[0])
+
+
+@app.post("/api/lab/{rid}/activate")
+def lab_activate(rid: int):
+    try:
+        return P.activate(rid)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/pine/{spec_id}")
+def pine_remove(spec_id: str):
+    P.remove(spec_id); return {"ok": True}
