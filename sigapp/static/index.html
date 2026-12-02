@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f17">
+<title>CryptoPilot איתותים</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-row">
+    <div>
+      <div class="muted small">איתותים · Bybit ספוט + פיוצ'רס</div>
+      <div class="big" id="hdrActive">—</div>
+    </div>
+    <div class="top-right">
+      <div id="hdrStats" class="pnl">—</div>
+      <div class="small muted"><span id="dot" class="dot"></span> <span id="hdrScan">מתחבר…</span></div>
+    </div>
+  </div>
+</header>
+<main id="view"><div class="loading">טוען…</div></main>
+<div id="sheet" class="sheet hidden"><div class="sheet-bg" onclick="closeSheet()"></div><div class="sheet-body" id="sheetBody"></div></div>
+<nav class="tabs">
+  <button data-tab="live" class="active"><span class="ic">📣</span>איתותים</button>
+  <button data-tab="journal"><span class="ic">📒</span>יומן</button>
+  <button data-tab="chart"><span class="ic">📈</span>גרף</button>
+  <button data-tab="market"><span class="ic">🌡️</span>שוק</button>
+  <button data-tab="settings"><span class="ic">⚙️</span>הגדרות</button>
+</nav>
+<script src="/vendor/lightweight-charts.standalone.production.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

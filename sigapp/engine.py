@@ -1,0 +1,184 @@
+"""Signal engine: scans every liquid Bybit coin on each closed candle with the strategies that passed the
+multi-coin research, records each signal (entry / stop / target / expiry) and tracks it on 1-minute data until
+the target, the stop or the expiry. The same research functions are used live (research/bt/strategies.py)."""
+import asyncio, json, logging, sys, time
+from pathlib import Path
+import numpy as np
+from . import bybit as B, config as C, store as db
+
+sys.path.insert(0, str(C.ROOT / "research"))
+from bt import strategies as RS  # noqa: E402
+
+log = logging.getLogger("signals")
+
+# Strategies that passed research/run_signals.py (see SIGNALS_REPORT.md). verdict: "pass" | "marginal" | "fail".
+# Only "pass"/"marginal" are scanned; "fail" styles are listed in the app with their test result and no signals.
+SPECS = [
+    dict(id="swing_donchian", style="swing", strategy="Donchian_TSMOM", tf="4h", markets=["futures", "spot"],
+         params=dict(n=55, sl_atr=2.0, tp_atr=10.0, hold=300, trend=200), verdict="pass", bench={}),
+]
+STYLE_HE = {"scalp": "סקאלפ", "day": "יומי", "swing": "סווינג"}
+STATE = {"universe": {}, "tickers": {}, "last_scan": {}, "errors": [], "started": time.time(), "scanning": None}
+
+
+def _fees(market, side, entry, exit_px, reason, hours):
+    f = C.FEES[market]
+    fee_in = entry * f["taker"] + entry * C.SLIP
+    fee_out = exit_px * (f["maker"] if reason == "tp" else f["taker"]) + (0 if reason == "tp" else exit_px * C.SLIP)
+    fund = entry * C.FUNDING_8H * hours / 8 if market == "futures" else 0.0
+    return fee_in + fee_out + fund
+
+
+def close_signal(s, exit_px, reason, at_ts):
+    risk = abs(s["entry"] - s["sl"])
+    gross = s["side"] * (exit_px - s["entry"])
+    cost = _fees(s["market"], s["side"], s["entry"], exit_px, reason, (at_ts - s["ts"]) / 3600)
+    r = (gross - cost) / risk if risk > 0 else 0.0
+    pnl_pct = 100 * (gross - cost) / s["entry"]
+    db.x("UPDATE signals SET status=?, exit_ts=?, exit_px=?, r_mult=?, pnl_pct=? WHERE id=?",
+         (reason, at_ts, exit_px, round(r, 3), round(pnl_pct, 3), s["id"]))
+
+
+def walk(s, bars, now):
+    """bars: 1m [start_ms, o, h, l, c]. Returns (reason, price, ts) or None. Stop is checked first in a minute."""
+    side, sl, tp = s["side"], s["sl"], s["tp"]
+    best = s["best_r"] or 0.0; risk = abs(s["entry"] - sl) or 1e-12
+    for t, o, h, l, c in bars:
+        ts = t / 1000
+        if ts < s["ts"] - 60:
+            continue
+        if ts >= s["expires"]:
+            return ("expired", o, ts), best
+        if (side > 0 and l <= sl) or (side < 0 and h >= sl):
+            px = o if (side > 0 and o <= sl) or (side < 0 and o >= sl) else sl      # gap through the stop
+            return ("sl", px, ts + 60), best
+        if (side > 0 and h >= tp) or (side < 0 and l <= tp):
+            return ("tp", tp, ts + 60), best
+        best = max(best, side * ((h if side > 0 else l) - s["entry"]) / risk)
+    if now >= s["expires"] and len(bars):
+        return ("expired", bars[-1][4], now), best
+    return None, best
+
+
+def track_once(now=None):
+    now = now or time.time()
+    for s in db.q("SELECT * FROM signals WHERE status='active'"):
+        try:
+            since = (s["last_check"] or s["ts"]) - 120
+            bars = B.minute_range(s["market"], s["symbol"], since * 1000)
+            if bars is None:
+                continue
+            res, best = walk(s, bars, now)
+            last = float(bars[-1][4])
+            db.x("UPDATE signals SET last_px=?, last_check=?, best_r=? WHERE id=?", (last, now, round(best, 3), s["id"]))
+            if res:
+                close_signal(dict(s, best_r=best), res[1], res[0], res[2])
+        except Exception as e:
+            log.warning("track %s: %s", s["symbol"], e)
+
+
+def evaluate(spec, df):
+    f = RS.REGISTRY[spec["strategy"]][0]
+    a = f(df, spec["tf"], **spec["params"])
+    i = len(df) - 1
+    return dict(sig=int(a["sig"][i]), sl_d=float(a["sl_d"][i]), tp_d=float(a["tp_d"][i]),
+                hold_min=int(a["hold"][i]), bar_time=str(df.index[i]))
+
+
+def issue(spec, market, sym, r, price, ctx, now):
+    side = r["sig"]
+    if side == 0 or (market == "spot" and side < 0) or r["sl_d"] <= 0 or price <= 0:
+        return None
+    if db.q("SELECT id FROM signals WHERE status='active' AND symbol=? AND market=? AND strategy=?", (sym, market, spec["id"])):
+        return None
+    sl = price - side * r["sl_d"]; tp = price + side * r["tp_d"]
+    if sl <= 0 or tp <= 0:
+        return None
+    try:
+        return db.x("""INSERT INTO signals(ts,symbol,market,style,strategy,tf,side,entry,sl,tp,rr,expires,last_px,last_check,
+                       bar_time,context) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (now, sym, market, spec["style"], spec["id"], spec["tf"], side, price, sl, tp,
+                     round(r["tp_d"] / r["sl_d"], 2), now + r["hold_min"] * 60, price, now, r["bar_time"], json.dumps(ctx)))
+    except Exception:          # same candle already recorded (unique index)
+        return None
+
+
+def scan(spec, now=None):
+    now = now or time.time()
+    STATE["scanning"] = spec["id"]; n_sig = 0
+    for market in spec["markets"]:
+        uni = STATE["universe"].get(market) or []
+        tk = STATE["tickers"].get(market) or {}
+        for u in uni:
+            sym = u["symbol"]
+            try:
+                df = B.klines(market, sym, spec["tf"], limit=400, now=now)
+                if df is None or len(df) < 260:
+                    continue
+                r = evaluate(spec, df)
+                if r["sig"] == 0:
+                    continue
+                t = tk.get(sym, {})
+                price = float(t.get("lastPrice") or df.close.iloc[-1])
+                ctx = dict(chg24=100 * float(t.get("price24hPcnt") or 0), turnover=u["turnover"],
+                           funding=100 * float(t.get("fundingRate") or 0) if market == "futures" else None,
+                           oi=float(t.get("openInterestValue") or 0) if market == "futures" else None,
+                           long_ratio=B.long_short(sym) if market == "futures" else None)
+                if issue(spec, market, sym, r, price, ctx, time.time()):
+                    n_sig += 1
+            except Exception as e:
+                STATE["errors"] = (STATE["errors"] + [f"{sym} {spec['tf']}: {e}"])[-20:]
+    STATE["last_scan"][spec["id"]] = dict(ts=time.time(), signals=n_sig,
+                                          coins=sum(len(STATE["universe"].get(m) or []) for m in spec["markets"]))
+    STATE["scanning"] = None
+    log.info("scan %s: %d new signals", spec["id"], n_sig)
+
+
+def refresh_universe():
+    for m in ("futures", "spot"):
+        try:
+            STATE["universe"][m] = B.universe(m)
+        except Exception as e:
+            STATE["errors"] = (STATE["errors"] + [f"universe {m}: {e}"])[-20:]
+
+
+def refresh_tickers():
+    for m in ("futures", "spot"):
+        try:
+            STATE["tickers"][m] = B.tickers(m)
+        except Exception as e:
+            STATE["errors"] = (STATE["errors"] + [f"tickers {m}: {e}"])[-20:]
+
+
+def active_specs():
+    return [s for s in SPECS if s["verdict"] in ("pass", "marginal") and s["id"] not in (db.get_setting("disabled", []) or [])]
+
+
+async def run():
+    await asyncio.to_thread(refresh_universe); await asyncio.to_thread(refresh_tickers)
+    last_uni = time.time(); done = {}
+    while True:
+        now = time.time()
+        if now - last_uni > 6 * 3600:
+            await asyncio.to_thread(refresh_universe); last_uni = now
+        await asyncio.to_thread(refresh_tickers)
+        for spec in active_specs():
+            sec = B.TF_SEC[spec["tf"]]
+            bar = int((now - 20) // sec)                        # 20 s after the candle closes
+            if done.get(spec["id"]) != bar:
+                done[spec["id"]] = bar
+                await asyncio.to_thread(scan, spec)
+        await asyncio.to_thread(track_once)
+        await asyncio.sleep(30)
+
+
+def stats(rows):
+    closed = [r for r in rows if r["status"] != "active" and r["r_mult"] is not None]
+    rs = np.array([r["r_mult"] for r in closed], float)
+    wins = rs[rs > 0]; losses = rs[rs <= 0]
+    return dict(n=len(closed), active=sum(r["status"] == "active" for r in rows),
+                win=round(100 * len(wins) / len(rs), 1) if len(rs) else None,
+                avg_r=round(float(rs.mean()), 2) if len(rs) else None, sum_r=round(float(rs.sum()), 2) if len(rs) else 0,
+                pf=round(float(wins.sum() / -losses.sum()), 2) if len(losses) and losses.sum() < 0 else None,
+                tp=sum(r["status"] == "tp" for r in closed), sl=sum(r["status"] == "sl" for r in closed),
+                expired=sum(r["status"] == "expired" for r in closed))

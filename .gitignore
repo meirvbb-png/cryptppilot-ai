@@ -8,3 +8,5 @@ app_data/
 .venv/
 app_run.log
 .pytest_cache/
+signals_data/
+sigapp.env

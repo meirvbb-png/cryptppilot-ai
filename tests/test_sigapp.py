@@ -1,0 +1,63 @@
+"""Signals app: stop/target/expiry tracking on 1m bars (stop first), net R after fees, spot never shorts,
+no duplicate signal per candle, position sizing. Offline (no network)."""
+import os, tempfile, time
+os.environ.setdefault("SIG_DATA_DIR", tempfile.mkdtemp())
+import numpy as np, pytest
+from sigapp import engine as E, store as db, server as SV
+
+
+@pytest.fixture(autouse=True)
+def _clean():
+    db.x("DELETE FROM signals")
+
+
+def sig(side=1, entry=100.0, sl=98.0, tp=106.0, ts=1_000_000.0, market="futures", hold_h=24):
+    return dict(id=1, side=side, entry=entry, sl=sl, tp=tp, ts=ts, expires=ts + hold_h * 3600, best_r=0.0, market=market)
+
+
+def bars(rows, t0=1_000_000):
+    return np.array([[(t0 + 60 * i) * 1000, *r] for i, r in enumerate(rows)], float)
+
+
+def test_walk_target_stop_gap_and_expiry():
+    s = sig()
+    (res, best) = E.walk(s, bars([[100, 101, 99.5, 100.5], [100.5, 106.5, 100, 106]]), 2e6)
+    assert res[0] == "tp" and res[1] == 106 and best >= 0.5
+    res, _ = E.walk(s, bars([[100, 107, 97, 100]]), 2e6)                # both in one minute -> stop first
+    assert res[0] == "sl" and res[1] == 98
+    res, _ = E.walk(s, bars([[100, 100, 99, 99], [96, 96.5, 95, 96]]), 2e6)   # gap below the stop -> worse fill
+    assert res[0] == "sl" and res[1] == 96
+    sh = sig(side=-1, entry=100, sl=102, tp=94)
+    assert E.walk(sh, bars([[100, 100.2, 93.5, 94]]), 2e6)[0][0] == "tp"
+    res, _ = E.walk(s, bars([[100, 101, 99, 100.7]]), s["expires"] + 10)
+    assert res[0] == "expired" and res[1] == 100.7
+    assert E.walk(s, bars([[100, 101, 99, 100.2]]), s["ts"] + 3600)[0] is None   # still running
+
+
+def test_net_r_after_fees():
+    db.x("INSERT INTO signals(id,ts,symbol,market,style,strategy,tf,side,entry,sl,tp,rr,expires,bar_time) VALUES"
+         "(1,1e6,'XUSDT','futures','swing','x','4h',1,100,98,106,3,2e6,'b')")
+    s = db.q("SELECT * FROM signals")[0]
+    E.close_signal(s, 106, "tp", 1e6 + 8 * 3600)
+    r = db.q("SELECT * FROM signals")[0]
+    assert r["status"] == "tp" and 2.8 < r["r_mult"] < 3.0         # 3R gross minus taker+maker+slip+funding
+    db.x("UPDATE signals SET status='active', market='spot'"); E.close_signal(db.q("SELECT * FROM signals")[0], 98, "sl", 1e6 + 60)
+    assert db.q("SELECT r_mult FROM signals")[0]["r_mult"] < -1.1   # spot fees 0.1% each side
+
+
+def test_issue_rules():
+    spec = dict(id="t", style="swing", tf="4h")
+    r = dict(sig=-1, sl_d=2.0, tp_d=6.0, hold_min=600, bar_time="2026-01-01 00:00:00")
+    assert E.issue(spec, "spot", "AUSDT", r, 100, {}, time.time()) is None          # spot: long only
+    assert E.issue(spec, "futures", "AUSDT", r, 100, {}, time.time())
+    assert E.issue(spec, "futures", "AUSDT", r, 100, {}, time.time()) is None       # one active per coin/strategy
+    s = db.q("SELECT * FROM signals")[0]
+    assert s["sl"] == 102 and s["tp"] == 94 and s["rr"] == 3
+
+
+def test_position_size_risk_and_caps():
+    st = dict(account=1000, risk=1.0, lev=5)
+    z = SV._size(dict(entry=100, sl=98, market="futures"), st)
+    assert z["risk_usd"] == pytest.approx(10) and z["qty"] == pytest.approx(5) and not z["capped"]
+    z = SV._size(dict(entry=100, sl=99.9, market="spot"), st)                       # tiny stop: cash cap
+    assert z["capped"] and z["notional"] == pytest.approx(1000) and z["risk_usd"] < 10

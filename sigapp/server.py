@@ -1,0 +1,139 @@
+"""Signals app web API + static UI."""
+import asyncio, json, logging, time
+from contextlib import asynccontextmanager
+from pathlib import Path
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from . import bybit as B, config as C, engine as E, store as db
+
+log = logging.getLogger("sigapp")
+STATIC = Path(__file__).parent / "static"
+VENDOR = C.ROOT / "app" / "static" / "vendor"
+FNG = {"ts": 0, "data": None}
+
+
+@asynccontextmanager
+async def lifespan(app):
+    task = asyncio.create_task(E.run())
+    yield
+    task.cancel()
+
+
+app = FastAPI(lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+if VENDOR.exists():
+    app.mount("/vendor", StaticFiles(directory=VENDOR), name="vendor")
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return JSONResponse(dict(name="CryptoPilot איתותים", short_name="איתותים", start_url="/", display="standalone",
+                             background_color="#0b0f17", theme_color="#0b0f17", dir="rtl", lang="he",
+                             icons=[dict(src="/static/icon.svg", sizes="any", type="image/svg+xml")]))
+
+
+def _settings():
+    return dict(account=db.get_setting("account", 1000.0), risk=db.get_setting("risk", 1.0),
+                lev=db.get_setting("lev", 5), disabled=db.get_setting("disabled", []))
+
+
+def _size(s, st):
+    risk_usd = st["account"] * st["risk"] / 100
+    dist = abs(s["entry"] - s["sl"])
+    qty = risk_usd / dist if dist > 0 else 0
+    notional = qty * s["entry"]
+    cap = st["account"] * (st["lev"] if s["market"] == "futures" else 1)
+    if notional > cap:                                   # leverage / cash cap
+        notional = cap; qty = notional / s["entry"]
+    return dict(qty=qty, notional=notional, margin=notional / (st["lev"] if s["market"] == "futures" else 1),
+                risk_usd=qty * dist, capped=notional >= cap - 1e-9)
+
+
+def _view(s, st):
+    v = dict(s); v["context"] = json.loads(s["context"] or "{}"); v["size"] = _size(s, st)
+    px = s["last_px"] or s["entry"]; risk = abs(s["entry"] - s["sl"]) or 1
+    v["live_r"] = s["side"] * (px - s["entry"]) / risk if s["status"] == "active" else s["r_mult"]
+    v["style_he"] = E.STYLE_HE.get(s["style"], s["style"])
+    return v
+
+
+@app.get("/api/status")
+def status():
+    return dict(started=E.STATE["started"], scanning=E.STATE["scanning"], last_scan=E.STATE["last_scan"],
+                universe={m: len(v) for m, v in E.STATE["universe"].items()}, errors=E.STATE["errors"][-5:],
+                specs=[dict(id=s["id"], style=s["style"], style_he=E.STYLE_HE[s["style"]], strategy=s["strategy"], tf=s["tf"],
+                            markets=s["markets"], verdict=s["verdict"], bench=s.get("bench", {}), desc=s.get("desc", ""),
+                            on=s["id"] not in _settings()["disabled"]) for s in E.SPECS],
+                settings=_settings(), server_time=time.time())
+
+
+@app.get("/api/signals")
+def signals(status: str = "active", market: str = "", style: str = "", limit: int = 200):
+    st = _settings()
+    sql = "SELECT * FROM signals WHERE 1=1"; a = []
+    if status == "active":
+        sql += " AND status='active'"
+    elif status == "closed":
+        sql += " AND status!='active'"
+    if market:
+        sql += " AND market=?"; a.append(market)
+    if style:
+        sql += " AND style=?"; a.append(style)
+    sql += " ORDER BY ts DESC LIMIT ?"; a.append(limit)
+    return [_view(s, st) for s in db.q(sql, a)]
+
+
+@app.get("/api/stats")
+def stats():
+    rows = db.q("SELECT * FROM signals")
+    out = {"all": E.stats(rows)}
+    for key in ("market", "style", "strategy"):
+        out[key] = {v: E.stats([r for r in rows if r[key] == v]) for v in sorted({r[key] for r in rows})}
+    return out
+
+
+@app.get("/api/candles")
+def candles(symbol: str, market: str = "futures", tf: str = "1h"):
+    df = B.klines(market, symbol, tf if tf in B.TF_SEC else "1h", limit=300, now=time.time() + 10**6)
+    if df is None:
+        raise HTTPException(404)
+    return [dict(time=int(t.timestamp()), open=o, high=h, low=l, close=c)
+            for t, o, h, l, c in zip(df.index, df.open, df.high, df.low, df.close)]
+
+
+@app.get("/api/market")
+def market():
+    tk = E.STATE["tickers"].get("futures") or {}
+    uni = {u["symbol"] for u in E.STATE["universe"].get("futures") or []}
+    rows = [dict(symbol=s, chg=100 * float(t.get("price24hPcnt") or 0), turnover=float(t.get("turnover24h") or 0),
+                 funding=100 * float(t.get("fundingRate") or 0), price=float(t.get("lastPrice") or 0))
+            for s, t in tk.items() if s in uni]
+    if time.time() - FNG["ts"] > 3600:
+        try:
+            d = httpx.get("https://api.alternative.me/fng/", params={"limit": 8}, timeout=10).json()["data"]
+            FNG.update(ts=time.time(), data=dict(value=int(d[0]["value"]), label=d[0]["value_classification"],
+                                                 week_ago=int(d[7]["value"]) if len(d) > 7 else None))
+        except Exception:
+            pass
+    srt = lambda k, rev: sorted(rows, key=lambda r: r[k], reverse=rev)[:8]
+    return dict(fng=FNG["data"], gainers=srt("chg", True), losers=srt("chg", False),
+                funding_hi=srt("funding", True)[:5], funding_lo=srt("funding", False)[:5],
+                btc=next((r for r in rows if r["symbol"] == "BTCUSDT"), None))
+
+
+@app.post("/api/settings")
+async def set_settings(request: Request):
+    b = await request.json()
+    for k, lo, hi in (("account", 10, 10_000_000), ("risk", 0.1, 5), ("lev", 1, 20)):
+        if k in b:
+            db.set_setting(k, max(lo, min(hi, float(b[k]))))
+    if "disabled" in b:
+        db.set_setting("disabled", [str(x) for x in b["disabled"]])
+    return _settings()
