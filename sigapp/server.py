@@ -1,10 +1,10 @@
 """Signals app web API + static UI."""
-import asyncio, json, logging, time
+import asyncio, hmac, json, logging, time
 from contextlib import asynccontextmanager
 from pathlib import Path
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from . import bybit as B, config as C, engine as E, pine as P, store as db
 
@@ -27,8 +27,44 @@ if VENDOR.exists():
     app.mount("/vendor", StaticFiles(directory=VENDOR), name="vendor")
 
 
+PROXY_HEADERS = ("cf-connecting-ip", "x-forwarded-for", "cf-ray")
+
+
+def _local(request):
+    """Opened on the tablet itself (not through the Cloudflare link)."""
+    host = request.client.host if request.client else ""
+    return host in ("127.0.0.1", "::1", "localhost") and not any(h in request.headers for h in PROXY_HEADERS)
+
+
+def _authed(request):
+    tok = request.headers.get("x-token") or request.cookies.get("sigtoken") or request.query_params.get("token") or ""
+    return _local(request) or hmac.compare_digest(tok, C.TOKEN)
+
+
+@app.middleware("http")
+async def auth(request: Request, call_next):
+    if request.url.path.startswith("/api") and request.url.path != "/api/login" and not _authed(request):
+        return JSONResponse({"error": "access code required"}, status_code=401)
+    return await call_next(request)
+
+
+@app.post("/api/login")
+async def login(request: Request):
+    b = await request.json()
+    if not hmac.compare_digest(str(b.get("token", "")), C.TOKEN):
+        await asyncio.sleep(1)                           # slow down guessing
+        raise HTTPException(401, "wrong code")
+    r = JSONResponse({"ok": True})
+    r.set_cookie("sigtoken", C.TOKEN, max_age=365 * 86400, httponly=True, samesite="lax", secure=not _local(request))
+    return r
+
+
 @app.get("/")
-def index():
+def index(request: Request, token: str = ""):
+    if token and hmac.compare_digest(token, C.TOKEN):   # link with ?token=...: remember it and hide it from the address bar
+        r = RedirectResponse("/", status_code=303)
+        r.set_cookie("sigtoken", C.TOKEN, max_age=365 * 86400, httponly=True, samesite="lax", secure=not _local(request))
+        return r
     return FileResponse(STATIC / "index.html")
 
 

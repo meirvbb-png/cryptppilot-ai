@@ -2,7 +2,22 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const S = { tab: "live", market: "", style: "", chartSig: null, chart: null, status: null };
-async function api(p, opt) { const r = await fetch(p, Object.assign({ headers: { "content-type": "application/json" } }, opt)); if (!r.ok) throw new Error(r.status); return r.json(); }
+async function api(p, opt) {
+  const r = await fetch(p, Object.assign({ headers: { "content-type": "application/json" }, credentials: "same-origin" }, opt));
+  if (r.status === 401 && p !== "/api/login") { showLogin(); throw new Error("קוד גישה נדרש"); }
+  if (!r.ok) throw new Error(r.status); return r.json();
+}
+function showLogin() {
+  if ($("#login")) return;
+  document.body.insertAdjacentHTML("beforeend", `<div id="login" class="sheet"><div class="sheet-bg"></div><div class="sheet-body">
+    <div class="grab"></div><h2>🔐 קוד גישה</h2><div class="small muted">הקוד מופיע ב-Termux בטאבלט, ליד הקישור.</div>
+    <input id="tok" autocomplete="off" style="margin-top:10px" placeholder="קוד גישה"><div class="btns"><button class="btn" onclick="doLogin()">כניסה</button></div>
+    <div id="loginErr" class="small" style="color:var(--red)"></div></div></div>`);
+}
+async function doLogin() {
+  try { await api("/api/login", { method: "POST", body: JSON.stringify({ token: $("#tok").value.trim() }) }); $("#login").remove(); header(); render(); }
+  catch (e) { $("#loginErr").textContent = "קוד שגוי"; }
+}
 const fmt = (v, d) => v == null || !isFinite(v) ? "—" : Number(v).toLocaleString("en-US", { maximumFractionDigits: d ?? (Math.abs(v) >= 100 ? 2 : Math.abs(v) >= 1 ? 4 : 6) });
 const usd = v => v == null ? "—" : "$" + Number(v).toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
 const pct = v => v == null ? "—" : (v > 0 ? "+" : "") + Number(v).toFixed(2) + "%";

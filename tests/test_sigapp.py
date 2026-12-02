@@ -83,3 +83,20 @@ def test_live_evaluate_matches_research_function():
         full = E.RS.REGISTRY[spec["strategy"]][0](df, spec["tf"], **spec["params"])
         for i in (300, 350, n - 1):
             assert E.evaluate(spec, df.iloc[:i + 1])["sig"] == full["sig"][i]
+
+
+def test_access_code_required_from_outside():
+    from fastapi.testclient import TestClient
+    from sigapp import config as C
+    app = SV.app; app.router.lifespan_context = None          # no background scanner in tests
+    c = TestClient(SV.app, base_url="https://testserver")      # client host "testclient" = not the tablet; https like the link
+    assert c.get("/api/stats").status_code == 401
+    assert c.get("/api/stats", headers={"cf-connecting-ip": "1.2.3.4"}).status_code == 401
+    assert c.post("/api/login", json={"token": "wrong"}).status_code == 401
+    assert c.post("/api/login", json={"token": C.TOKEN}).status_code == 200      # sets the cookie
+    assert c.get("/api/stats").status_code == 200
+    c2 = TestClient(SV.app, base_url="https://testserver")
+    r = c2.get("/?token=" + C.TOKEN, follow_redirects=False)                   # link with the code
+    assert r.status_code == 303 and "sigtoken" in r.headers.get("set-cookie", "")
+    assert c2.get("/api/stats").status_code == 200
+    assert TestClient(SV.app).get("/").status_code == 200                       # the page itself loads (login screen)

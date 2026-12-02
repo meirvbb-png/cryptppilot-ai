@@ -33,3 +33,18 @@ FEES = {"futures": dict(taker=0.00055, maker=0.0002), "spot": dict(taker=0.001, 
 SLIP = 0.0002
 FUNDING_8H = 0.0001
 REQ_PER_SEC = float(env("SIG_REQ_PER_SEC", "15"))          # Bybit allows far more; stay polite
+
+
+def _token():
+    """Access code for opening the app from outside the tablet (link via Cloudflare). Created once, kept in the data dir."""
+    t = env("SIG_TOKEN", "")
+    if t:
+        return t
+    f = DATA_DIR / "token.txt"
+    if not f.exists():
+        import secrets
+        f.write_text(secrets.token_urlsafe(9))
+    return f.read_text().strip()
+
+
+TOKEN = _token()
