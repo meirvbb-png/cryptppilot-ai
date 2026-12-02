@@ -35,6 +35,11 @@ SPECS = [   # research/SIGNALS_REPORT.md - 59 coins, params chosen on the first 
          params=dict(fast=20, slow=200, sl_atr=2.0, tp_atr=10.0, hold=300), verdict="pass",
          bench=_b(59, 249, 0.31, 59, 0.3, 1.3, 0.013),
          desc="חציית EMA20 מעל EMA200 על 4h, קנייה בלבד. סטופ 2×ATR, יעד 10×ATR, יציאה בחצייה נגדית."),
+    # experimental: failed the multi-coin test, scanned ONLY if the user switches it on (for demo practice)
+    dict(id="scalp_ict_fut", style="scalp", strategy="ICT_Checklist", tf="5min", markets=["futures"],
+         params=dict(rr=3.0, min_sl_pct=0.004, htf="4h", hold=288), verdict="experimental",
+         bench=_b(59, 431, -0.139, 37.3, -0.91, -1.02, 0.249),
+         desc="הצ'קליסט ICT שלך על 5 דקות (סוויפ, MSS, BB, FVG, פרימיום/דיסקאונט). עסקאות קצרות. נכשל בבדיקה על 59 מטבעות, לתרגול בדמו בלבד."),
     # tested and failed -> shown in the app with the result, never scanned
     dict(id="day_best", style="day", strategy="Trend_Pullback", tf="1h", markets=["futures", "spot"], params={},
          verdict="fail", bench=_b(59, 3292, 0.00, 49, -3.0, 0.1),
@@ -146,7 +151,7 @@ def scan(spec, now=None):
         frames, meta = {}, {}
         for u in uni:
             try:
-                df = B.klines(market, u["symbol"], spec["tf"], limit=400, now=now)
+                df = B.klines(market, u["symbol"], spec["tf"], limit=1000 if spec["tf"] == "5min" else 400, now=now)
                 if df is not None and len(df) >= 260:
                     frames[u["symbol"]] = df; meta[u["symbol"]] = u
             except Exception as e:
@@ -209,7 +214,9 @@ def all_specs():
 
 def active_specs():
     off = db.get_setting("disabled", []) or []
-    return [s for s in all_specs() if s["verdict"] in ("pass", "marginal") and s["id"] not in off]
+    exp_on = db.get_setting("experimental_on", []) or []
+    return [s for s in all_specs() if (s["verdict"] in ("pass", "marginal") and s["id"] not in off)
+            or (s["verdict"] == "experimental" and s["id"] in exp_on)]
 
 
 async def run():

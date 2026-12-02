@@ -77,7 +77,8 @@ def manifest():
 
 def _settings():
     return dict(account=db.get_setting("account", 1000.0), risk=db.get_setting("risk", 1.0),
-                lev=db.get_setting("lev", 5), disabled=db.get_setting("disabled", []))
+                lev=db.get_setting("lev", 5), disabled=db.get_setting("disabled", []),
+                experimental_on=db.get_setting("experimental_on", []))
 
 
 def _size(s, st):
@@ -97,6 +98,8 @@ def _view(s, st):
     px = s["last_px"] or s["entry"]; risk = abs(s["entry"] - s["sl"]) or 1
     v["live_r"] = s["side"] * (px - s["entry"]) / risk if s["status"] == "active" else s["r_mult"]
     v["style_he"] = E.STYLE_HE.get(s["style"], s["style"])
+    d = db.q("SELECT status, order_id FROM demo_orders WHERE signal_id=? ORDER BY id DESC LIMIT 1", (s["id"],))
+    v["demo"] = d[0] if d else None
     return v
 
 
@@ -106,7 +109,8 @@ def status():
                 universe={m: len(v) for m, v in E.STATE["universe"].items()}, errors=E.STATE["errors"][-5:],
                 specs=[dict(id=s["id"], style=s["style"], style_he=E.STYLE_HE[s["style"]], strategy=s.get("name") or s["strategy"], tf=s["tf"],
                             markets=s["markets"], verdict=s["verdict"], bench=s.get("bench", {}), desc=s.get("desc", ""),
-                            pine=s["strategy"] == "PINE", lab_run=s.get("lab_run"), on=s["id"] not in _settings()["disabled"]) for s in E.all_specs()],
+                            pine=s["strategy"] == "PINE", lab_run=s.get("lab_run"),
+                            on=(s["id"] in _settings()["experimental_on"]) if s["verdict"] == "experimental" else s["id"] not in _settings()["disabled"]) for s in E.all_specs()],
                 settings=_settings(), server_time=time.time())
 
 
@@ -177,6 +181,8 @@ async def set_settings(request: Request):
             db.set_setting(k, max(lo, min(hi, float(b[k]))))
     if "disabled" in b:
         db.set_setting("disabled", [str(x) for x in b["disabled"]])
+    if "experimental_on" in b:
+        db.set_setting("experimental_on", [str(x) for x in b["experimental_on"]])
     return _settings()
 
 
@@ -219,3 +225,45 @@ def lab_activate(rid: int):
 @app.delete("/api/pine/{spec_id}")
 def pine_remove(spec_id: str):
     P.remove(spec_id); return {"ok": True}
+
+
+# ---------------- Bybit demo account ----------------
+from . import demo as DM  # noqa: E402
+DEMO = DM.Demo()
+
+
+@app.get("/api/demo")
+def demo_status():
+    return DEMO.status()
+
+
+@app.post("/api/demo/keys")
+async def demo_keys(request: Request):
+    b = await request.json()
+    k, sct = str(b.get("key", "")).strip(), str(b.get("secret", "")).strip()
+    if not (6 <= len(k) <= 100 and 6 <= len(sct) <= 200):
+        raise HTTPException(400, "מפתח לא תקין")
+    db.set_setting("demo_key", k); db.set_setting("demo_secret", sct)
+    st = await asyncio.to_thread(DEMO.status)
+    if not st["connected"]:
+        db.set_setting("demo_key", ""); db.set_setting("demo_secret", "")
+    return st
+
+
+@app.delete("/api/demo/keys")
+def demo_forget():
+    db.set_setting("demo_key", ""); db.set_setting("demo_secret", ""); return {"ok": True}
+
+
+@app.post("/api/demo/open/{sid}")
+async def demo_open(sid: int):
+    r = db.q("SELECT * FROM signals WHERE id=?", (sid,))
+    if not r:
+        raise HTTPException(404)
+    if db.q("SELECT id FROM demo_orders WHERE signal_id=? AND status='sent'", (sid,)):
+        raise HTTPException(400, "האיתות הזה כבר נפתח בדמו")
+    st = _settings(); z = _size(r[0], st)
+    try:
+        return await asyncio.to_thread(DEMO.open, r[0], z["qty"], int(st["lev"]))
+    except Exception as e:
+        raise HTTPException(400, str(e))

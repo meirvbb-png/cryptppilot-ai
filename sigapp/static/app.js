@@ -35,7 +35,7 @@ function sigCard(s) {
   return `<div class="card tap" onclick="openSig(${s.id})">
     <div class="sig-head"><div><span class="sig-sym">${esc(s.symbol.replace(/USDT$/, ""))}</span>
       <span class="chip ${long ? "long" : "short"}">${long ? "▲ לונג" : "▼ שורט"}</span>
-      <span class="chip">${MKT[s.market]}</span> <span class="chip">${esc(s.style_he)} · ${esc(s.tf)}</span></div>
+      <span class="chip">${MKT[s.market]}</span> <span class="chip">${esc(s.style_he)} · ${esc(s.tf)}</span>${s.demo && s.demo.status === "sent" ? ' <span class="chip pass">🧪 בדמו</span>' : ""}</div>
       <div class="tiny muted" style="text-align:left">${s.status === "active" ? "לפני " + ago(s.ts) : RES[s.status]}</div></div>
     <div class="levels">
       <div class="lv e"><div class="l">כניסה</div><div class="v num">${fmt(s.entry)}</div></div>
@@ -68,7 +68,7 @@ async function renderLive() {
     ${sig.length ? sig.map(sigCard).join("") : `<div class="empty">אין כרגע איתותים פעילים${S.market || S.style ? " בסינון הזה" : ""}.<br>
       <span class="small">המערכת סורקת <b>${(st.universe.futures || 0) + (st.universe.spot || 0)}</b> צמדים בכל סגירת נר. איתות נוצר רק כשכל תנאי האסטרטגיה מתקיימים.</span></div>`}
     <h2>מה נסרק עכשיו</h2>${specs.map(s => `<div class="card small"><div class="row"><b>${esc(s.style_he)} · ${esc(s.tf)}</b>
-      <span class="chip ${s.verdict === "pass" ? "pass" : "warn"}">${s.verdict === "pass" ? "עברה בדיקות" : "גבולית"}</span></div>
+      <span class="chip ${s.verdict === "pass" ? "pass" : s.verdict === "experimental" ? "fail" : "warn"}">${s.verdict === "pass" ? "עברה בדיקות" : s.verdict === "experimental" ? "🧪 ניסיוני · נכשל" : "גבולית"}</span></div>
       <div class="muted tiny" style="margin-top:4px">${esc(s.desc || s.strategy)} · ${s.markets.map(m => MKT[m]).join(" + ")}
       ${st.last_scan[s.id] ? ` · סריקה אחרונה ${ago(st.last_scan[s.id].ts)} (${st.last_scan[s.id].coins} צמדים)` : " · ממתין לסגירת נר"}</div></div>`).join("")}
     <div class="card ins high tiny">⚠️ איתותים למידע ולתרגול בדמו, לא ייעוץ השקעות. כל האיתותים נשמרים ביומן עם התוצאה שלהם, כולל ההפסדים.</div>`;
@@ -160,20 +160,29 @@ async function renderMarket() {
 }
 
 async function renderSettings() {
-  const st = await api("/api/status"); const s = st.settings;
+  const [st, dm] = await Promise.all([api("/api/status"), api("/api/demo").catch(() => ({ connected: false, reason: "—" }))]); const s = st.settings;
   return `<div class="card"><b>גודל עסקה</b><div class="tiny muted" style="margin:4px 0 10px">כל איתות מחשב כמה לשים כך שבסטופ תפסיד רק את אחוז הסיכון.</div>
     <label class="small">סכום החשבון ($)</label><input id="acc" type="number" inputmode="decimal" value="${s.account}">
     <label class="small" style="display:block;margin-top:8px">סיכון לכל איתות (%)</label><input id="risk" type="number" step="0.1" inputmode="decimal" value="${s.risk}">
     <label class="small" style="display:block;margin-top:8px">מינוף מקסימלי בפיוצ'רס</label><input id="lev" type="number" inputmode="numeric" value="${s.lev}">
     <div class="btns"><button class="btn" onclick="saveSettings()">שמור</button></div></div>
+    <div class="card"><div class="row"><b>🧪 חשבון דמו של Bybit</b><span class="chip ${dm.connected ? "pass" : ""}">${dm.connected ? "מחובר" : "לא מחובר"}</span></div>
+      ${dm.connected ? `<div class="small" style="margin-top:6px">${esc(dm.reason)} · יתרה <b class="num">${usd(dm.equity)}</b></div>
+        <div class="tiny muted" style="margin-top:4px">בכל איתות יש עכשיו כפתור "פתח בחשבון הדמו". הכמות לפי סכום החשבון ואחוז הסיכון למעלה.</div>
+        <div class="btns"><button class="btn ghost" onclick="forgetDemo()">נתק</button></div>`
+      : `<div class="tiny muted" style="margin:6px 0">כסף וירטואלי בלבד. ב-Bybit: <b>Demo Trading ← פרופיל ← API ← Create New Key</b> ← "System-generated", הרשאות <b>Read-Write</b> עם <b>Trade</b> בלבד, <b>בלי Withdraw</b>. המפתחות נשמרים רק בטאבלט.</div>
+        <input id="dkey" placeholder="API Key" autocomplete="off" style="direction:ltr"><input id="dsec" placeholder="API Secret" autocomplete="off" type="password" style="direction:ltr;margin-top:6px">
+        <div class="btns"><button class="btn" onclick="saveDemo()">חבר</button></div>${dm.reason && dm.reason !== "לא הוזנו מפתחות" ? `<div class="tiny" style="color:var(--red)">${esc(dm.reason)}</div>` : ""}`}</div>
     <h2>אסטרטגיות ותוצאות הבדיקות</h2>
     ${st.specs.map(x => `<div class="card small"><div class="row"><b>${esc(x.style_he)} · ${esc(x.tf)} · ${esc(x.strategy)}</b>
-      <span class="chip ${x.verdict === "pass" ? "pass" : x.verdict === "marginal" ? "warn" : "fail"}">${{ pass: "עברה", marginal: "גבולית", fail: "נכשלה" }[x.verdict]}</span></div>
+      <span class="chip ${x.verdict === "pass" ? "pass" : x.verdict === "marginal" ? "warn" : "fail"}">${{ pass: "עברה", marginal: "גבולית", fail: "נכשלה", experimental: "🧪 ניסיוני · נכשל" }[x.verdict]}</span></div>
       <div class="tiny muted" style="margin-top:4px">${esc(x.desc || "")}</div>
       ${x.bench && x.bench.oos_avg_r != null ? `<div class="tiny" style="margin-top:4px">בדיקה על ${x.bench.coins} מטבעות, חצי שנה אחרונה: ${x.bench.trades} עסקאות · ממוצע <span class="num ${cls(x.bench.oos_avg_r)}">${x.bench.oos_avg_r}R</span> · רווחי ב-${x.bench.pct_coins_profit}% מהמטבעות${x.bench.luck_p != null ? ` · ${luckTxt(x.bench.luck_p)}` : ""}</div>` : ""}
       ${x.verdict !== "fail" ? `<div class="btns"><button class="btn mc" onclick="${x.pine ? `openMC('lab',${x.lab_run || 0},'${esc(x.strategy)}')` : `openMC('builtin','${x.id}','${esc(x.style_he)} · ${esc(x.strategy)} · ${x.markets.map(m => MKT[m]).join("+")}')`}">🎲 מונטה-קרלו: 10,000 עתידים</button></div>` : ""}
       ${x.pine ? `<div class="btns"><button class="btn red" onclick="removePine('${x.id}')">מחק סקריפט</button></div>` : ""}
-      ${x.verdict !== "fail" ? `<div class="btns"><button class="btn ${x.on ? "ghost" : "green"}" onclick="toggleSpec('${x.id}',${x.on})">${x.on ? "כבה" : "הפעל"}</button></div>` : '<div class="tiny muted" style="margin-top:6px">לא מפיקה איתותים: הפסידה בבדיקות.</div>'}</div>`).join("")}
+      ${x.verdict === "experimental" ? `<div class="tiny" style="color:var(--amber);margin-top:6px">⚠️ הפסידה בבדיקה על ${x.bench.coins} מטבעות. מופעלת רק אם תבחר, לתרגול עסקאות קצרות בדמו. אל תשתמש בה בכסף אמיתי.</div>
+        <div class="btns"><button class="btn ${x.on ? "ghost" : "green"}" onclick="toggleExp('${x.id}',${x.on})">${x.on ? "כבה" : "הפעל לתרגול בדמו"}</button></div>`
+      : x.verdict !== "fail" ? `<div class="btns"><button class="btn ${x.on ? "ghost" : "green"}" onclick="toggleSpec('${x.id}',${x.on})">${x.on ? "כבה" : "הפעל"}</button></div>` : '<div class="tiny muted" style="margin-top:6px">לא מפיקה איתותים: הפסידה בבדיקות.</div>'}</div>`).join("")}
     <div class="card tiny muted">צמדים שנסרקים: ${st.universe.futures || 0} פיוצ'רס, ${st.universe.spot || 0} ספוט (נזילים בלבד, בלי מניות/סחורות/מטבעות יציבים).
     ${st.errors.length ? "<br>שגיאות אחרונות: " + st.errors.map(esc).join(" · ") : ""}</div>`;
 }
@@ -277,7 +286,27 @@ function drawMC() {
   });
 }
 
+async function openDemo(id, btn) {
+  btn.disabled = true; btn.textContent = "שולח ל-Bybit…";
+  try { const r = await api("/api/demo/open/" + id, { method: "POST" }); alert(`✅ נפתח בדמו: כמות ${r.qty}, סטופ ${r.sl}, יעד ${r.tp}`); openSig(id); render(); }
+  catch (e) {
+    const st = await api("/api/demo").catch(() => ({}));
+    alert(st.connected ? "Bybit דחה את הפקודה. פרטים בהגדרות ← חשבון דמו." : "קודם צריך לחבר את חשבון הדמו: הגדרות ← חשבון דמו של Bybit.");
+    btn.disabled = false; btn.textContent = "🧪 פתח את העסקה בחשבון הדמו";
+  }
+}
+async function saveDemo() {
+  const r = await api("/api/demo/keys", { method: "POST", body: JSON.stringify({ key: $("#dkey").value.trim(), secret: $("#dsec").value.trim() }) }).catch(e => ({ connected: false, reason: "שגיאה: " + e.message }));
+  alert(r.connected ? "✅ " + r.reason : "❌ " + r.reason); render();
+}
+async function forgetDemo() { if (confirm("לנתק את חשבון הדמו ולמחוק את המפתחות מהטאבלט?")) { await api("/api/demo/keys", { method: "DELETE" }); render(); } }
+
 async function saveSettings() { await api("/api/settings", { method: "POST", body: JSON.stringify({ account: +$("#acc").value, risk: +$("#risk").value, lev: +$("#lev").value }) }); render(); }
+async function toggleExp(id, on) {
+  if (!on && !confirm("האסטרטגיה הזו הפסידה בבדיקות. להפעיל אותה לתרגול בדמו בלבד?")) return;
+  const st = await api("/api/status"); let e = st.settings.experimental_on.filter(x => x !== id); if (!on) e.push(id);
+  await api("/api/settings", { method: "POST", body: JSON.stringify({ experimental_on: e }) }); render();
+}
 async function toggleSpec(id, on) {
   const st = await api("/api/status"); let d = st.settings.disabled.filter(x => x !== id); if (on) d.push(id);
   await api("/api/settings", { method: "POST", body: JSON.stringify({ disabled: d }) }); render();
@@ -293,7 +322,9 @@ async function openSig(id) {
       <li>סטופ-לוס <b class="num">${fmt(s.sl)}</b> · טייק-פרופיט <b class="num">${fmt(s.tp)}</b></li>
       <li>אם לא הגיע ליעד או לסטופ עד <b>${when(s.expires)}</b>, סוגרים.</li></ol>
       ${z.capped ? '<div class="tiny" style="color:var(--amber)">הגודל הוגבל לפי המינוף/הכסף בחשבון, ולכן הסיכון בפועל קטן מהמוגדר.</div>' : ""}
-      <a class="btn" style="display:block;text-align:center;text-decoration:none;margin-top:8px" href="${bybitUrl(s)}" target="_blank" rel="noopener">פתח ב-Bybit ↗</a></div>
+      ${s.status === "active" && !(s.demo && s.demo.status === "sent") && !(s.market === "spot" && s.side < 0) ? `<button class="btn green" style="width:100%;margin-top:8px" onclick="openDemo(${s.id}, this)">🧪 פתח את העסקה בחשבון הדמו</button>` : ""}
+      ${s.demo && s.demo.status === "sent" ? '<div class="small" style="margin-top:8px;color:var(--green)">✅ נפתח בחשבון הדמו, עם סטופ ויעד אצל Bybit</div>' : ""}
+      <a class="btn ghost" style="display:block;text-align:center;text-decoration:none;margin-top:8px" href="${bybitUrl(s)}" target="_blank" rel="noopener">פתח ב-Bybit ↗</a></div>
     <div class="card tiny muted">נוצר ${when(s.ts)} מנר ${esc(s.bar_time)} · אסטרטגיה ${esc(s.strategy)}${c.oi ? ` · OI <span class="num">${usd(c.oi)}</span>` : ""}
       · נפח 24ש׳ <span class="num">${usd(c.turnover)}</span></div>
     <div class="btns"><button class="btn ghost" onclick="S.chartSig=${id};S.chartTf=null;closeSheet();setTab('chart')">הצג בגרף</button></div>`;

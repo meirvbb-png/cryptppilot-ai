@@ -100,3 +100,49 @@ def test_access_code_required_from_outside():
     assert r.status_code == 303 and "sigtoken" in r.headers.get("set-cookie", "")
     assert c2.get("/api/stats").status_code == 200
     assert TestClient(SV.app).get("/").status_code == 200                       # the page itself loads (login screen)
+
+
+def test_demo_account_orders_only_to_demo_with_sl_tp():
+    import httpx, json as J
+    from sigapp import demo as DM
+    sent = []
+
+    def handler(req):
+        assert req.url.host == "api-demo.bybit.com"                       # never the real exchange
+        p = req.url.path
+        if p == "/v5/user/query-api":
+            return httpx.Response(200, json=dict(retCode=0, result=dict(permissions=dict(ContractTrade=["Order"]), readOnly=0)))
+        if p == "/v5/account/wallet-balance":
+            return httpx.Response(200, json=dict(retCode=0, result=dict(list=[dict(totalEquity="50000")])))
+        if p == "/v5/market/instruments-info":
+            return httpx.Response(200, json=dict(retCode=0, result=dict(list=[dict(lotSizeFilter=dict(qtyStep="0.1", minOrderQty="0.1"),
+                                                                                    priceFilter=dict(tickSize="0.01"))])))
+        assert "X-BAPI-SIGN" in req.headers
+        sent.append((p, J.loads(req.content)))
+        return httpx.Response(200, json=dict(retCode=0, result=dict(orderId="abc")))
+
+    d = DM.Demo(transport=httpx.MockTransport(handler))
+    db.set_setting("demo_key", "k" * 10); db.set_setting("demo_secret", "s" * 20)
+    st = d.status(); assert st["connected"] and st["equity"] == 50000
+    s = dict(id=7, status="active", market="futures", side=-1, symbol="AUSDT", sl=102.123, tp=94.456)
+    r = d.open(s, 5.27, 5)
+    assert r["order_id"] == "abc" and r["qty"] == 5.2 and r["sl"] == 102.12 and r["tp"] == 94.46
+    order = [b for p, b in sent if p == "/v5/order/create"][0]
+    assert order["side"] == "Sell" and order["stopLoss"] == "102.12" and order["takeProfit"] == "94.46" and order["category"] == "linear"
+    with pytest.raises(ValueError):
+        d.open(dict(s, market="spot"), 5, 1)                                # spot cannot short
+    with pytest.raises(ValueError):
+        d.open(dict(s), 0.01, 5)                                            # below Bybit minimum
+    def bad(req):
+        return httpx.Response(200, json=dict(retCode=0, result=dict(permissions=dict(Wallet=["Withdraw"]), readOnly=0)))
+    assert not DM.Demo(transport=httpx.MockTransport(bad)).status()["connected"]   # withdraw keys refused
+    db.set_setting("demo_key", ""); db.set_setting("demo_secret", "")
+
+
+def test_experimental_strategy_only_when_switched_on():
+    db.set_setting("experimental_on", []); db.set_setting("disabled", [])
+    ids = {s["id"] for s in E.active_specs()}
+    assert "scalp_ict_fut" not in ids and "day_best" not in ids and "swing_ema_spot" in ids
+    db.set_setting("experimental_on", ["scalp_ict_fut"])
+    assert "scalp_ict_fut" in {s["id"] for s in E.active_specs()}
+    db.set_setting("experimental_on", [])
