@@ -13,9 +13,34 @@ log = logging.getLogger("signals")
 
 # Strategies that passed research/run_signals.py (see SIGNALS_REPORT.md). verdict: "pass" | "marginal" | "fail".
 # Only "pass"/"marginal" are scanned; "fail" styles are listed in the app with their test result and no signals.
-SPECS = [
-    dict(id="swing_donchian", style="swing", strategy="Donchian_TSMOM", tf="4h", markets=["futures", "spot"],
-         params=dict(n=55, sl_atr=2.0, tp_atr=10.0, hold=300, trend=200), verdict="pass", bench={}),
+def _b(coins, trades, avg_r, prof, is_pct, oos_pct):
+    return dict(coins=coins, trades=trades, oos_avg_r=avg_r, pct_coins_profit=prof, is_pct=is_pct, oos_pct=oos_pct)
+
+
+SPECS = [   # research/SIGNALS_REPORT.md - 59 coins, params chosen on the first 6 months, results = last 6 months
+    dict(id="swing_donchian_fut", style="swing", strategy="Donchian_TSMOM", tf="4h", markets=["futures"],
+         params=dict(n=55, sl_atr=2.0, tp_atr=10.0, hold=300, trend=200), verdict="pass",
+         bench=_b(59, 1016, 0.12, 56, 1.7, 2.0),
+         desc="פריצת ערוץ 55 נרות 4h בכיוון EMA200, לונג ושורט. סטופ 2×ATR, יעד 10×ATR, יציאה גם בשבירת ערוץ 27 נרות נגדי."),
+    dict(id="swing_ema_fut", style="swing", strategy="EMA_Cross_TSMOM", tf="4h", markets=["futures"],
+         params=dict(fast=20, slow=200, sl_atr=2.0, tp_atr=10.0, hold=300), verdict="marginal",
+         bench=_b(59, 446, 0.10, 54, 1.7, 0.8),
+         desc="חציית EMA20/EMA200 על 4h, לונג ושורט. סטופ 2×ATR, יעד 10×ATR, יציאה בחצייה נגדית."),
+    dict(id="swing_donchian_spot", style="swing", strategy="Donchian_TSMOM", tf="4h", markets=["spot"],
+         params=dict(n=55, sl_atr=3.0, tp_atr=6.0, hold=300, trend=100), verdict="marginal",
+         bench=_b(59, 605, 0.17, 61, -0.2, 1.8),
+         desc="פריצת ערוץ 55 נרות 4h מעל EMA100, קנייה בלבד. סטופ 3×ATR, יעד 6×ATR."),
+    dict(id="swing_ema_spot", style="swing", strategy="EMA_Cross_TSMOM", tf="4h", markets=["spot"],
+         params=dict(fast=20, slow=200, sl_atr=2.0, tp_atr=10.0, hold=300), verdict="marginal",
+         bench=_b(59, 249, 0.31, 59, 0.3, 1.3),
+         desc="חציית EMA20 מעל EMA200 על 4h, קנייה בלבד. סטופ 2×ATR, יעד 10×ATR, יציאה בחצייה נגדית."),
+    # tested and failed -> shown in the app with the result, never scanned
+    dict(id="day_best", style="day", strategy="Trend_Pullback", tf="1h", markets=["futures", "spot"], params={},
+         verdict="fail", bench=_b(59, 3292, 0.00, 49, -3.0, 0.1),
+         desc="הטובה מבין 4 אסטרטגיות יומיות (15m/1h): הפסידה בחצי הראשון של השנה ויצאה 0 בשני. שאר היומיות הפסידו בשתי התקופות."),
+    dict(id="scalp_best", style="scalp", strategy="HB_Bollinger", tf="5min", markets=["futures", "spot"], params={},
+         verdict="fail", bench=_b(59, 48112, -0.07, 0, -64.4, -59.6),
+         desc="כל 3 אסטרטגיות הסקאלפ (5m) הפסידו על כל 59 המטבעות: העמלות על אלפי עסקאות מוחקות את החשבון."),
 ]
 STYLE_HE = {"scalp": "סקאלפ", "day": "יומי", "swing": "סווינג"}
 STATE = {"universe": {}, "tickers": {}, "last_scan": {}, "errors": [], "started": time.time(), "scanning": None}
@@ -82,7 +107,15 @@ def evaluate(spec, df):
     a = f(df, spec["tf"], **spec["params"])
     i = len(df) - 1
     return dict(sig=int(a["sig"][i]), sl_d=float(a["sl_d"][i]), tp_d=float(a["tp_d"][i]),
-                hold_min=int(a["hold"][i]), bar_time=str(df.index[i]))
+                hold_min=int(a["hold"][i]), bar_time=str(df.index[i]),
+                exit_l=bool(a["exit_l"][i]), exit_s=bool(a["exit_s"][i]))
+
+
+def exit_on_signal(spec, market, sym, r, price, now):
+    """The strategy's own exit (e.g. opposite EMA cross) closes an open signal, as in the backtest."""
+    for s in db.q("SELECT * FROM signals WHERE status='active' AND symbol=? AND market=? AND strategy=?", (sym, market, spec["id"])):
+        if (s["side"] > 0 and r["exit_l"]) or (s["side"] < 0 and r["exit_s"]):
+            close_signal(s, price, "exit", now)
 
 
 def issue(spec, market, sym, r, price, ctx, now):
@@ -116,10 +149,12 @@ def scan(spec, now=None):
                 if df is None or len(df) < 260:
                     continue
                 r = evaluate(spec, df)
-                if r["sig"] == 0:
-                    continue
                 t = tk.get(sym, {})
                 price = float(t.get("lastPrice") or df.close.iloc[-1])
+                if r["exit_l"] or r["exit_s"]:
+                    exit_on_signal(spec, market, sym, r, price, time.time())
+                if r["sig"] == 0:
+                    continue
                 ctx = dict(chg24=100 * float(t.get("price24hPcnt") or 0), turnover=u["turnover"],
                            funding=100 * float(t.get("fundingRate") or 0) if market == "futures" else None,
                            oi=float(t.get("openInterestValue") or 0) if market == "futures" else None,
@@ -181,4 +216,4 @@ def stats(rows):
                 avg_r=round(float(rs.mean()), 2) if len(rs) else None, sum_r=round(float(rs.sum()), 2) if len(rs) else 0,
                 pf=round(float(wins.sum() / -losses.sum()), 2) if len(losses) and losses.sum() < 0 else None,
                 tp=sum(r["status"] == "tp" for r in closed), sl=sum(r["status"] == "sl" for r in closed),
-                expired=sum(r["status"] == "expired" for r in closed))
+                expired=sum(r["status"] == "expired" for r in closed), exit=sum(r["status"] == "exit" for r in closed))

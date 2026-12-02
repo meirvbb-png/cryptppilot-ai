@@ -10,7 +10,7 @@ const cls = v => v > 0 ? "up" : v < 0 ? "down" : "";
 const when = ts => { const d = new Date(ts * 1000); return d.toLocaleDateString("he-IL", { day: "2-digit", month: "2-digit" }) + " " + d.toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" }); };
 const ago = ts => { const m = Math.max(0, (Date.now() / 1000 - ts) / 60); return m < 60 ? Math.round(m) + " דק׳" : m < 1440 ? (m / 60).toFixed(1) + " שע׳" : (m / 1440).toFixed(1) + " ימים"; };
 const MKT = { futures: "פיוצ'רס", spot: "ספוט" };
-const RES = { tp: "✅ יעד", sl: "❌ סטופ", expired: "⏱ פג תוקף", active: "🟡 פעיל" };
+const RES = { tp: "✅ יעד", sl: "❌ סטופ", expired: "⏱ פג תוקף", exit: "↩️ יציאה לפי האסטרטגיה", active: "🟡 פעיל" };
 const bybitUrl = s => s.market === "spot" ? `https://www.bybit.com/trade/spot/${s.symbol.replace(/USDT$/, "")}/USDT` : `https://www.bybit.com/trade/usdt/${s.symbol}`;
 
 function sigCard(s) {
@@ -66,7 +66,7 @@ function statBox(t, s) {
       <div class="kpi"><div class="l">ממוצע לעסקה</div><div class="v num ${cls(s.avg_r)}">${s.avg_r == null ? "—" : (s.avg_r > 0 ? "+" : "") + s.avg_r + "R"}</div></div>
       <div class="kpi"><div class="l">סה״כ</div><div class="v num ${cls(s.sum_r)}">${(s.sum_r > 0 ? "+" : "") + s.sum_r}R</div></div>
       <div class="kpi"><div class="l">PF</div><div class="v num">${s.pf ?? "—"}</div></div></div>
-    <div class="tiny muted" style="margin-top:6px">✅ ${s.tp} יעד · ❌ ${s.sl} סטופ · ⏱ ${s.expired} פג תוקף · נטו אחרי עמלות</div></div>`;
+    <div class="tiny muted" style="margin-top:6px">✅ ${s.tp} יעד · ❌ ${s.sl} סטופ · ⏱ ${s.expired} פג תוקף · ↩️ ${s.exit} יציאה לפי האסטרטגיה · נטו אחרי עמלות</div></div>`;
 }
 
 async function renderJournal() {

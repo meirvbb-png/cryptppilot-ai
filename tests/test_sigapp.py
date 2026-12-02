@@ -61,3 +61,25 @@ def test_position_size_risk_and_caps():
     assert z["risk_usd"] == pytest.approx(10) and z["qty"] == pytest.approx(5) and not z["capped"]
     z = SV._size(dict(entry=100, sl=99.9, market="spot"), st)                       # tiny stop: cash cap
     assert z["capped"] and z["notional"] == pytest.approx(1000) and z["risk_usd"] < 10
+
+
+def test_strategy_exit_closes_signal():
+    spec = dict(id="t", style="swing", tf="4h")
+    r = dict(sig=1, sl_d=2.0, tp_d=6.0, hold_min=600, bar_time="b1", exit_l=False, exit_s=False)
+    E.issue(spec, "futures", "AUSDT", r, 100, {}, time.time())
+    E.exit_on_signal(spec, "futures", "AUSDT", dict(r, exit_s=True), 101, time.time())   # wrong side: stays open
+    assert db.q("SELECT status FROM signals")[0]["status"] == "active"
+    E.exit_on_signal(spec, "futures", "AUSDT", dict(r, exit_l=True), 101, time.time())
+    s = db.q("SELECT * FROM signals")[0]
+    assert s["status"] == "exit" and 0.3 < s["r_mult"] < 0.5 and E.stats([s])["exit"] == 1
+
+
+def test_live_evaluate_matches_research_function():
+    import pandas as pd
+    n = 400; idx = pd.date_range("2026-01-01", periods=n, freq="4h")
+    c = 100 + np.cumsum(np.sin(np.arange(n) / 7.0)) + np.arange(n) * 0.05
+    df = pd.DataFrame(dict(open=c, high=c + 1, low=c - 1, close=c, volume=1.0, quote_vol=1.0, buy_vol=0.0, trades=0), index=idx)
+    for spec in [s for s in E.SPECS if s["verdict"] != "fail"]:
+        full = E.RS.REGISTRY[spec["strategy"]][0](df, spec["tf"], **spec["params"])
+        for i in (300, 350, n - 1):
+            assert E.evaluate(spec, df.iloc[:i + 1])["sig"] == full["sig"][i]
