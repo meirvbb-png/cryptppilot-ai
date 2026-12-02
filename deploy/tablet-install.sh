@@ -5,7 +5,7 @@
 # Run in Termux:  bash -c "$(curl -fsSL https://raw.githubusercontent.com/meirvbb-png/cryptppilot-ai/claude/computer-check-optimization-l2lweg/deploy/tablet-install.sh)"
 set -e
 yes | pkg install -y proot-distro >/dev/null 2>&1
-proot-distro list 2>/dev/null | grep -q "debian.*installed" || proot-distro install debian
+[ -d "$PREFIX/var/lib/proot-distro/containers/debian/rootfs" ] || [ -d "$PREFIX/var/lib/proot-distro/installed-rootfs/debian" ] || proot-distro install debian
 proot-distro login debian -- bash -c '
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq && apt-get install -y -qq python3 python3-venv git libgomp1 ca-certificates nodejs npm >/dev/null
