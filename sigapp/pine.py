@@ -3,8 +3,18 @@
 import json, sys, threading, time, uuid
 from . import bybit as B, config as C, store as db
 
-sys.path.insert(0, str(C.ROOT / "pinelab"))
-import lab as L  # noqa: E402
+def _lab():
+    """Load the Pine Lab engine lazily — it needs the pinelab/ dir (PineTS + Node). Where that is absent
+    (e.g. a cloud host running only the analyzer), importing it would crash the whole app, so defer it."""
+    global L
+    if L is None:
+        sys.path.insert(0, str(C.ROOT / "pinelab"))
+        import lab as _L
+        L = _L
+    return L
+
+
+L = None
 
 BARS = {"4h": 2190, "1h": 8760, "15min": 11520, "5min": 17280}      # ~1y, 1y, 120d, 60d
 STYLE = {"4h": "swing", "1h": "day", "15min": "day", "5min": "scalp"}
@@ -32,7 +42,7 @@ def _run(job_id, req):
         if not frames:
             raise RuntimeError("לא התקבלו נתונים מ-Bybit")
         db.x("UPDATE lab_runs SET status='testing' WHERE id=?", (job_id,))
-        res = L.lab(req["source"], frames, req["tf"], req["market"], req["sl_atr"], req["tp_atr"], req["hold"], ticks=ticks)
+        res = _lab().lab(req["source"], frames, req["tf"], req["market"], req["sl_atr"], req["tp_atr"], req["hold"], ticks=ticks)
         db.x("UPDATE lab_runs SET status='done', result=? WHERE id=?", (json.dumps(res), job_id))
     except Exception as e:
         db.x("UPDATE lab_runs SET status='error', error=? WHERE id=?", (str(e)[:500], job_id))
@@ -82,6 +92,7 @@ def remove(spec_id):
 
 def evaluate_many(spec, frames):
     """Last closed candle of every coin in one PineTS run -> {symbol: evaluate()-style dict}."""
+    L = _lab()
     res = L.run_pine(spec["source"], frames, spec["tf"])
     out = {}
     p = spec["params"]

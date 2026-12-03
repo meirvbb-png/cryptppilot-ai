@@ -83,7 +83,7 @@ def test_live_evaluate_matches_research_function():
     c = 100 + np.cumsum(np.sin(np.arange(n) / 7.0)) + np.arange(n) * 0.05
     df = pd.DataFrame(dict(open=c, high=c + 1, low=c - 1, close=c, volume=1.0, quote_vol=1.0, buy_vol=0.0, trades=0), index=idx)
     for spec in [s for s in E.SPECS if s["verdict"] != "fail"]:
-        full = E.RS.REGISTRY[spec["strategy"]][0](df, spec["tf"], **spec["params"])
+        full = E._rs().REGISTRY[spec["strategy"]][0](df, spec["tf"], **spec["params"])
         for i in (300, 350, n - 1):
             assert E.evaluate(spec, df.iloc[:i + 1])["sig"] == full["sig"][i]
 

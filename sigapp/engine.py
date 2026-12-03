@@ -6,8 +6,18 @@ from pathlib import Path
 import numpy as np
 from . import bybit as B, config as C, store as db
 
-sys.path.insert(0, str(C.ROOT / "research"))
-from bt import strategies as RS  # noqa: E402
+RS = None
+
+
+def _rs():
+    """Load the research strategy registry lazily — it lives in research/bt and is only needed by the live
+    scanner. The analyzer runs without it, so a cloud host that ships only the app won't crash on import."""
+    global RS
+    if RS is None:
+        sys.path.insert(0, str(C.ROOT / "research"))
+        from bt import strategies as _RS
+        RS = _RS
+    return RS
 
 log = logging.getLogger("signals")
 
@@ -109,7 +119,7 @@ def track_once(now=None):
 
 
 def evaluate(spec, df):
-    f = RS.REGISTRY[spec["strategy"]][0]
+    f = _rs().REGISTRY[spec["strategy"]][0]
     a = f(df, spec["tf"], **spec["params"])
     i = len(df) - 1
     return dict(sig=int(a["sig"][i]), sl_d=float(a["sl_d"][i]), tp_d=float(a["tp_d"][i]),
