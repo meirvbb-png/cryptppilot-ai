@@ -1,7 +1,7 @@
 "use strict";
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const S = { tab: "live", market: "", style: "", chartSig: null, chart: null, status: null };
+const S = { tab: "analyze", market: "", style: "", chartSig: null, chart: null, status: null };
 async function api(p, opt) {
   const r = await fetch(p, Object.assign({ headers: { "content-type": "application/json" }, credentials: "same-origin" }, opt));
   if (r.status === 401 && p !== "/api/login") { showLogin(); throw new Error("קוד גישה נדרש"); }
@@ -62,6 +62,54 @@ function filters() {
 }
 const qs = st => `?status=${st}&market=${S.market}&style=${S.style}`;
 
+async function runAnalyze() {
+  const v = $("#acoin").value.trim(); if (!v) return;
+  S.analyzeCoin = v; S.analyzeData = "loading"; render();
+  try { S.analyzeData = await api("/api/analyze?symbol=" + encodeURIComponent(v)); }
+  catch (e) { S.analyzeData = { error: e.detail || "לא נמצא מטבע כזה" }; }
+  render();
+}
+async function analyzePaper() {
+  try { const r = await api("/api/analyze/paper/" + encodeURIComponent(S.analyzeCoin), { method: "POST" }); alert("✅ נפתח בתיק הדמו"); setTab("paper"); }
+  catch (e) { alert("לא נפתח: " + (e.detail || e.message)); }
+}
+function agentCard(a) {
+  const col = a.bias > 0 ? "var(--green)" : a.bias < 0 ? "var(--red)" : "var(--muted)";
+  const dir = a.veto !== undefined ? (a.veto ? "חוסם" : "מאשר") : a.bias > 0 ? "לונג" : a.bias < 0 ? "שורט" : "ניטרלי";
+  return `<div class="pb-card" style="margin-top:8px"><div class="row"><b>${a.emoji} ${esc(a.name)}</b>
+      <span class="chip" style="color:${col};border-color:${col}">${dir} · ${a.conf}%</span></div>
+    <div class="bar" style="margin-top:6px"><i style="width:${a.conf}%;background:${col}"></i></div>
+    <div class="small" style="margin-top:6px">${esc(a.say)}</div>
+    <div class="tiny muted" style="margin-top:3px">${esc(a.detail || "")}</div></div>`;
+}
+async function renderAnalyze() {
+  const d = S.analyzeData;
+  const form = `<div class="pb-kicker">AI AGENTS · ניתוח מטבע</div>
+    <div class="pb-title">מנתח <span class="hl">המטבעות</span></div>
+    <div class="tiny muted">הקלד שם מטבע (SOL, PEPE, BTC...). חמישה סוכנים מנתחים נתונים אמיתיים מ-MEXC/Bybit, מתווכחים, ונותנים עסקה אחת.</div>
+    <div class="row" style="gap:6px;margin:10px 0"><input id="acoin" placeholder="שם מטבע" value="${esc(S.analyzeCoin || "")}" onkeydown="if(event.key==='Enter')runAnalyze()" style="flex:1;direction:ltr;text-align:left;text-transform:uppercase">
+      <button class="btn mc" style="padding:12px 18px" onclick="runAnalyze()">🧠 נתח</button></div>`;
+  if (!d) return form + `<div class="empty">הקלד מטבע ולחץ "נתח".</div>`;
+  if (d === "loading") return form + `<div class="loading">הסוכנים מנתחים את ${esc(S.analyzeCoin)}…</div>`;
+  if (d.error) return form + `<div class="empty">${esc(d.error)}</div>`;
+  const t = d.action === "trade", side = d.side > 0;
+  const z = d.size || {};
+  const head = `<div class="pb-card ${t ? (side ? "ok" : "bad") : ""}" style="margin-top:10px">
+      <div class="row"><div><span class="sig-sym">${esc(d.symbol.replace(/USDT$/, ""))}</span> <span class="tiny muted">${d.source} · ${fmt(d.price)}</span></div>
+        <b style="font-size:18px;color:${t ? (side ? "var(--green)" : "var(--red)") : "var(--muted)"}">${t ? (side ? "▲ לונג" : "▼ שורט") : "⏸ אין עסקה"}</b></div>
+      ${t ? `<div class="levels"><div class="lv e"><div class="l">כניסה</div><div class="v num">${fmt(d.entry)}</div></div>
+        <div class="lv s"><div class="l">סטופ</div><div class="v num">${fmt(d.sl)}</div></div>
+        <div class="lv t"><div class="l">יעד (${d.rr}R)</div><div class="v num">${fmt(d.tp)}</div></div></div>
+        <div class="ctx" style="margin-top:8px"><span>בסטופ <b class="num down">−${usd(z.loss_net)}</b> · ביעד <b class="num up">+${usd(z.win_net)}</b> · עסקה ${usd(z.notional)}</span></div>
+        <div class="tiny" style="margin-top:6px;color:${side ? "var(--green)" : "var(--red)"}">${esc(d.reason)}</div>
+        <div class="btns"><button class="btn green" onclick="analyzePaper()">💼 פתח בתיק הדמו</button></div>`
+      : `<div class="small" style="margin-top:6px;color:var(--amber)">${esc(d.reason)}</div>`}</div>`;
+  const verdict = `<div class="pb-card" style="margin-top:10px"><div class="pb-h">⚖️ ההחלטה המשותפת</div>
+      <div class="rbar" style="background:linear-gradient(90deg,#7f1d1d,#1f2937 50%,#14532d)"><i style="right:calc(${50 + d.score / 2}% - 2px)"></i></div>
+      <div class="row tiny muted" style="margin-top:4px"><span>שורט</span><span>ציון ${d.score > 0 ? "+" : ""}${d.score} · עוצמה ${d.strength}%</span><span>לונג</span></div></div>`;
+  return form + head + verdict + `<h2>הסוכנים</h2>` + d.agents.map(agentCard).join("") +
+    `<div class="pb-take" style="margin-top:12px">💡 כל סוכן שוקל נתונים אמיתיים בלבד. זה ניתוח, לא הבטחת רווח. תרגל בדמו.</div>`;
+}
 async function renderLive() {
   const [sig, st] = await Promise.all([api("/api/signals" + qs("active")), api("/api/status")]);
   const specs = st.specs.filter(s => s.on && s.verdict !== "fail");
@@ -417,7 +465,7 @@ async function header() {
   } catch (e) { $("#dot").className = "dot bad"; $("#hdrScan").textContent = "אין חיבור לשרת"; }
 }
 async function render() {
-  const f = { live: renderLive, paper: renderPaper, journal: renderJournal, chart: renderChart, lab: renderLab, market: renderMarket, settings: renderSettings }[S.tab];
+  const f = { analyze: renderAnalyze, live: renderLive, paper: renderPaper, journal: renderJournal, chart: renderChart, lab: renderLab, market: renderMarket, settings: renderSettings }[S.tab];
   try { $("#view").innerHTML = await f(); } catch (e) { $("#view").innerHTML = `<div class="empty">שגיאה בטעינה (${esc(e.message)}). מנסה שוב…</div>`; }
 }
 function setTab(t) { S.tab = t; document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === t)); render(); }

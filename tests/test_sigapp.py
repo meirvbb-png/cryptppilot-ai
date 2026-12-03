@@ -173,3 +173,26 @@ def test_in_app_demo_portfolio_open_track_close():
     t2 = db.q("SELECT * FROM paper_trades WHERE id=?", (tid2,))[0]
     assert PP.close_trade(t2, 98.0, "sl", 1e6 + 60) == pytest.approx(-12, abs=1)  # stop = about -$12 incl. fees
     PP.reset(1000)
+
+
+def test_analyzer_agents_and_verdict(monkeypatch):
+    import numpy as np, pandas as pd
+    from sigapp import agents as AG
+    def fake_candles(sym, tf, limit=300):
+        n = 300; idx = pd.date_range("2026-01-01", periods=n, freq="1h")
+        trend = {"15min": 0.02, "1h": 0.05, "4h": 0.1}[tf]
+        c = 100 + np.arange(n) * trend                       # clean uptrend on every timeframe
+        return pd.DataFrame(dict(open=c, high=c + 1, low=c - 1, close=c, volume=100.0), index=idx)
+    monkeypatch.setattr(AG.X, "candles", fake_candles)
+    monkeypatch.setattr(AG.X, "context", lambda s: dict(symbol="AUSDT", source="MEXC", price=115.0, chg24=5,
+                                                        turnover=5e8, oi=1e6, funding=0.01, book_imbalance=0.3))
+    r = AG.analyze("A")
+    assert r["action"] == "trade" and r["side"] == 1 and r["entry"] == 115.0 and r["sl"] < 115 < r["tp"]
+    assert len(r["agents"]) == 5 and r["agents"][0]["bias"] == 1 and r["agents"][0]["conf"] >= 90   # trend aligned
+    assert r["rr"] >= 2
+    # a thin, extreme-funding coin -> the skeptic vetoes
+    monkeypatch.setattr(AG.X, "context", lambda s: dict(symbol="BUSDT", source="MEXC", price=115.0, chg24=5,
+                                                        turnover=100000, oi=1e6, funding=0.5, book_imbalance=0.0))
+    v = AG.analyze("B")
+    assert v["action"] == "no_trade" and any(a.get("veto") for a in v["agents"])
+    assert AG.analyze.__module__                               # smoke

@@ -335,3 +335,38 @@ async def paper_reset(request: Request):
     b = await request.json()
     PP.reset(max(10.0, min(10_000_000.0, float(b.get("balance", 1000)))))
     return PP.account()
+
+
+# ---------------- coin analyzer (competing agents) ----------------
+from . import agents as AG  # noqa: E402
+
+
+@app.get("/api/analyze")
+async def analyze(symbol: str):
+    if not symbol or len(symbol) > 20:
+        raise HTTPException(400, "שם מטבע לא תקין")
+    r = await asyncio.to_thread(AG.analyze, symbol)
+    if r.get("error"):
+        raise HTTPException(404, r["error"])
+    st = _settings()
+    if r.get("action") == "trade":
+        r["size"] = _size(dict(entry=r["entry"], sl=r["sl"], tp=r["tp"], market="futures"), st)
+    return r
+
+
+@app.post("/api/analyze/paper/{symbol}")
+async def analyze_paper(symbol: str):
+    r = await asyncio.to_thread(AG.analyze, symbol)
+    if r.get("action") != "trade":
+        raise HTTPException(400, "אין עסקה לפתוח")
+    now = time.time()
+    sid = db.x("""INSERT INTO signals(ts,symbol,market,style,strategy,tf,side,entry,sl,tp,rr,expires,last_px,last_check,bar_time,context)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               (now, r["symbol"], "futures", "analyzer", "AGENTS", r.get("tf", "4h"), r["side"], r["entry"], r["sl"], r["tp"],
+                r["rr"], now + 72 * 3600, r["entry"], now, "analyzer", json.dumps({"agents": [a["name"] for a in r["agents"]]})))
+    sig = db.q("SELECT * FROM signals WHERE id=?", (sid,))[0]
+    try:
+        tid = PP.open_trade(sig, _size(sig, _settings()), r["entry"], now)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return dict(signal_id=sid, trade_id=tid)
