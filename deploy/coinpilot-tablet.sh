@@ -1,0 +1,82 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# CoinPilot on the tablet — standalone, no tunnel, no geo-blocks.
+# The tablet's Israeli IP reaches Binance / Bybit / MEXC freely, so EVERY agent has data,
+# including 🐋 crowd-positioning (Binance long/short) that the US cloud can't see.
+#
+# Run once in Termux (keep the window open):
+#   bash -c "$(curl -fsSL https://raw.githubusercontent.com/meirvbb-png/cryptppilot-ai/claude/computer-check-optimization-l2lweg/deploy/coinpilot-tablet.sh)"
+#
+# What it does: installs what's missing, clones/updates the repo, runs CoinPilot on the tablet,
+# opens it at  http://localhost:8300 , and every minute pulls any new code I push and restarts.
+set -e
+BRANCH="claude/computer-check-optimization-l2lweg"
+REPO="https://github.com/meirvbb-png/cryptppilot-ai"
+PORT=8300
+# Access code: pass your own with  CP_TOKEN=... bash coinpilot-tablet.sh  (or as the first argument).
+# If you don't pass one, the tablet makes its own and prints it below.
+TOKEN="${CP_TOKEN:-$1}"
+[ -n "$TOKEN" ] || TOKEN="$(cat /data/data/com.termux/files/usr/tmp/.cp_token 2>/dev/null || true)"
+if [ -z "$TOKEN" ]; then
+  TOKEN="$(tr -dc A-Za-z0-9 </dev/urandom | head -c 12)"
+  echo "$TOKEN" > /data/data/com.termux/files/usr/tmp/.cp_token 2>/dev/null || true
+fi
+
+echo "== CoinPilot טבלט =="
+termux-wake-lock 2>/dev/null || true                   # keep Android from sleeping the loop
+pkg install -y proot-distro git curl >/dev/null 2>&1 || true
+proot-distro install debian >/dev/null 2>&1 || true    # no-op if already installed
+
+run() { proot-distro login debian -- bash -lc "$1"; }
+
+# first-time setup inside Debian: clone + venv + deps
+run "
+  set -e
+  apt-get update -qq >/dev/null 2>&1 || true
+  command -v python3 >/dev/null || apt-get install -y -qq python3 python3-venv python3-pip git >/dev/null 2>&1
+  cd /root
+  [ -d cryptppilot-ai ] || git clone -q -b $BRANCH $REPO cryptppilot-ai
+  cd cryptppilot-ai && git fetch -q origin $BRANCH && git reset --hard -q origin/$BRANCH
+  [ -d .venv ] || python3 -m venv .venv
+  cmp -s coinpilot/requirements.txt .venv/cp-installed.txt 2>/dev/null || {
+    .venv/bin/pip install -q -r coinpilot/requirements.txt && cp coinpilot/requirements.txt .venv/cp-installed.txt
+  }
+"
+
+start_app() {
+  run "
+    cd /root/cryptppilot-ai
+    pkill -f 'coinpilot.main' 2>/dev/null || true
+    sleep 1
+    CP_TOKEN=$TOKEN CP_PORT=$PORT CP_DATA_DIR=/root/coinpilot_data \
+      nohup .venv/bin/python -m coinpilot.main >/root/coinpilot.log 2>&1 &
+    sleep 3
+  "
+}
+
+start_app
+echo "=================================================================="
+echo "  ✅ CoinPilot רץ על הטבלט — כל הסוכנים עם נתונים מלאים (כולל 🐋)."
+echo "  פתח בדפדפן:  http://localhost:$PORT/?token=$TOKEN"
+echo "  עדכון אוטומטי פעיל: אני דוחף קוד ל-GitHub, הטבלט מושך כל דקה."
+echo "  השאר את החלון פתוח. לעצור: Ctrl+C"
+echo "=================================================================="
+
+LAST=""
+while true; do
+  NEW=$(run "
+    cd /root/cryptppilot-ai 2>/dev/null || exit 0
+    git fetch -q origin $BRANCH 2>/dev/null
+    L=\$(git rev-parse HEAD 2>/dev/null); R=\$(git rev-parse origin/$BRANCH 2>/dev/null)
+    if [ \"\$L\" != \"\$R\" ]; then
+      git reset --hard -q origin/$BRANCH
+      cmp -s coinpilot/requirements.txt .venv/cp-installed.txt || { .venv/bin/pip install -q -r coinpilot/requirements.txt && cp coinpilot/requirements.txt .venv/cp-installed.txt; }
+      echo \"\$R\"
+    fi
+  " 2>/dev/null)
+  if [ -n "$NEW" ] && [ "$NEW" != "$LAST" ]; then
+    echo "[$(date +%H:%M)] קוד חדש (${NEW:0:7}) — מפעיל מחדש…"
+    start_app
+    LAST="$NEW"
+  fi
+  sleep 60
+done
