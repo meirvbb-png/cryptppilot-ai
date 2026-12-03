@@ -1,0 +1,13 @@
+version = 1
+
+[volumes.cryptopilot-signals-data]
+service = "web"
+mount_path = "/data"
+size_mb = 1024
+
+[services.web]
+runtime = "python"
+start = "python main.py"
+
+[services.web.sqlite_paths]
+"sigapp/store.py:6:8@00116e2c4e7a766a3f4135efee0f2e21426eae0c879c2fb22040fc90a6bc7ae6" = "/data/signals.db"
