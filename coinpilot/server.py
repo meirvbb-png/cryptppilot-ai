@@ -1,0 +1,122 @@
+"""CoinPilot server: the live agent room + a single-coin analyzer, on real data with a demo portfolio."""
+import asyncio, hmac, logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from . import agents as AG, config as C, data as X, room as R, store as db
+
+log = logging.getLogger("coinpilot")
+STATIC = C.ROOT / "static"
+TICK_SECONDS = 20
+
+
+@asynccontextmanager
+async def lifespan(app):
+    task = asyncio.create_task(_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
+async def _loop():
+    while True:
+        try:
+            await asyncio.to_thread(R.tick)
+        except Exception as e:
+            log.warning("tick: %s", e)
+        await asyncio.sleep(TICK_SECONDS)
+
+
+app = FastAPI(lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+PROXY = ("x-forwarded-for", "x-real-ip", "forwarded")
+
+
+def _local(request):
+    host = request.client.host if request.client else ""
+    return host in ("127.0.0.1", "::1", "localhost") and not any(h in request.headers for h in PROXY)
+
+
+def _authed(request):
+    tok = request.headers.get("x-token") or request.cookies.get("cptoken") or request.query_params.get("token") or ""
+    return _local(request) or hmac.compare_digest(tok, C.TOKEN)
+
+
+@app.middleware("http")
+async def auth(request: Request, call_next):
+    p = request.url.path
+    if p.startswith("/api") and p not in ("/api/login", "/api/ping") and not _authed(request):
+        return JSONResponse({"error": "access code required"}, status_code=401)
+    return await call_next(request)
+
+
+@app.get("/")
+def index(request: Request, token: str = ""):
+    if token and hmac.compare_digest(token, C.TOKEN):
+        r = RedirectResponse("/", status_code=303)
+        r.set_cookie("cptoken", C.TOKEN, max_age=365 * 86400, httponly=True, samesite="lax", secure=not _local(request))
+        return r
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/api/ping")
+def ping():
+    return dict(ok=True, sources=X.reachable(), watchlist=C.WATCHLIST)
+
+
+@app.get("/api/snapshot")
+async def snapshot(style: str = ""):
+    return await asyncio.to_thread(R.snapshot, style or None)
+
+
+@app.post("/api/room/start")
+def room_start():
+    R.set_running(True); return dict(running=True)
+
+
+@app.post("/api/room/stop")
+def room_stop():
+    R.set_running(False); return dict(running=False)
+
+
+@app.post("/api/room/style/{style}")
+def room_style(style: str):
+    R.set_style(style); return dict(style=style)
+
+
+@app.post("/api/room/reset")
+def room_reset(balance: float = 1000.0):
+    R.reset(balance); return dict(ok=True)
+
+
+@app.post("/api/room/tick")
+async def room_tick():
+    await asyncio.to_thread(R.tick); return await asyncio.to_thread(R.snapshot, None)
+
+
+@app.get("/api/analyze")
+async def analyze(symbol: str, style: str = "day"):
+    if not symbol or len(symbol) > 20:
+        raise HTTPException(400, "שם מטבע לא תקין")
+    if style not in AG.STYLES:
+        style = "day"
+    r = await asyncio.to_thread(AG.analyze, symbol, style)
+    if r.get("error"):
+        raise HTTPException(404, r["error"])
+    return r
+
+
+@app.post("/api/analyze/paper/{symbol}")
+async def analyze_paper(symbol: str, style: str = "day"):
+    if style not in AG.STYLES:
+        style = "day"
+    r = await asyncio.to_thread(AG.analyze, symbol, style)
+    if r.get("action") != "trade":
+        raise HTTPException(400, "אין עסקה לפתוח כרגע")
+    pid = await asyncio.to_thread(R.open_position, X.norm(symbol), r, "entry")
+    if not pid:
+        raise HTTPException(400, "לא נפתחה עסקה (אין יתרה/כבר פתוחה/מחוץ לטווח)")
+    return dict(position_id=pid)

@@ -11,3 +11,5 @@ app_run.log
 signals_data/
 sigapp.env
 pinelab/node_modules/
+coinpilot_data/
+*.db

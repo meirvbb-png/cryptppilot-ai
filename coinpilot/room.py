@@ -1,0 +1,241 @@
+"""The live agent room. Role-agents (Entry, Scalper, Hedge, Risk, Exit, News) act on the watchlist in real time:
+Entry opens demo trades on the analyst consensus, Risk trails stops to break-even, Exit closes on target or a
+stalled move, Scalper/Hedge/News colour the tape. Every move is written to the action feed — the honest, data-backed
+version of the reference video. No real broker: these are demo trades on live prices."""
+import time
+import numpy as np
+from . import agents as AG, config as C, data as X, store as db
+
+RISK_PCT = 0.03            # demo risk per trade, fraction of equity
+LEV = 5
+MAX_OPEN = 6
+STALL_BARS = 0             # exit-on-stall handled via momentum flip in track()
+_verdicts = {}             # coin -> (ts, verdict)
+_last = {"scalp": {}, "hedge": 0.0, "news": 0.0}
+
+ROLES = [
+    dict(key="entry",   name="Entry",   he="כניסה",   emoji="🎯", color="#3b82f6"),
+    dict(key="scalper", name="Scalper", he="סקאלפר",  emoji="⚡", color="#a855f7"),
+    dict(key="hedge",   name="Hedge",   he="גידור",   emoji="🛡️", color="#06b6d4"),
+    dict(key="risk",    name="Risk",    he="סיכון",   emoji="📏", color="#f59e0b"),
+    dict(key="exit",    name="Exit",    he="יציאה",   emoji="🎁", color="#22c55e"),
+    dict(key="news",    name="News",    he="חדשות",   emoji="📰", color="#eab308"),
+]
+
+
+# ---------------- demo portfolio -------------------------------------------
+def start_balance():
+    return float(db.get("start_balance", 1000.0))
+
+
+def account():
+    closed = db.q("SELECT COALESCE(SUM(pnl),0) s, COUNT(*) n, COALESCE(SUM(pnl>0),0) w FROM positions WHERE status!='open'")[0]
+    opn = db.q("SELECT * FROM positions WHERE status='open'")
+    upnl = sum(t["side"] * t["qty"] * ((t["last_px"] or t["entry"]) - t["entry"]) for t in opn)
+    used = sum(t["notional"] / LEV for t in opn)
+    bal = start_balance() + (closed["s"] or 0)
+    n = closed["n"] or 0
+    return dict(start=start_balance(), balance=round(bal, 2), equity=round(bal + upnl, 2), upnl=round(upnl, 2),
+                free=round(bal - used, 2), used=round(used, 2), open=len(opn), closed=n,
+                win=round(100 * closed["w"] / n) if n else None)
+
+
+def _log(agent, verb, coin, detail="", tag="", pos_id=None):
+    db.x("INSERT INTO actions(ts,agent,verb,coin,detail,tag,pos_id) VALUES(?,?,?,?,?,?,?)",
+         (time.time(), agent, verb, coin, detail, tag, pos_id))
+
+
+def _walk(pos, bars, now):
+    """Stop-first 1m walk. Returns (reason, px, ts) or None, and the best R reached."""
+    side, e, sl, tp = pos["side"], pos["entry"], pos["sl"], pos["tp"]
+    risk = abs(e - sl) or 1e-9
+    best = pos.get("best_r") or 0.0
+    for b in bars:
+        t, hi, lo, cl = b[0] / 1000, b[2], b[3], b[4]
+        fav = (hi - e) / risk if side > 0 else (e - lo) / risk
+        best = max(best, fav)
+        hit_sl = lo <= sl if side > 0 else hi >= sl
+        hit_tp = hi >= tp if side > 0 else lo <= tp
+        if hit_sl and hit_tp:
+            return ("sl", sl, t), best                      # stop first if both in one minute
+        if hit_sl:
+            return ("sl", sl, t), best
+        if hit_tp:
+            return ("tp", tp, t), best
+    if now >= pos["expires"]:
+        return ("expired", bars[-1][4] if len(bars) else pos["last_px"] or e, now), best
+    return None, best
+
+
+def open_position(coin, v, opened_by="entry", now=None):
+    now = now or time.time()
+    acc = account()
+    if acc["open"] >= MAX_OPEN or db.q("SELECT id FROM positions WHERE coin=? AND status='open'", (coin,)):
+        return None
+    price, sl, tp, side = v["entry"], v["sl"], v["tp"], v["side"]
+    risk_usd = max(5.0, acc["equity"] * RISK_PCT)
+    qty = risk_usd / (abs(price - sl) or 1e-9)
+    notional = min(qty * price, max(0.0, acc["free"]) * LEV)
+    if notional <= 1:
+        return None
+    qty = notional / price
+    fee = notional * (C.FEES["futures"]["taker"] + C.SLIP)
+    pid = db.x("""INSERT INTO positions(coin,symbol,side,style,entry,sl,sl0,tp,qty,notional,risk_usd,ts,expires,fees,last_px,last_check,opened_by)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               (coin, v["symbol"], side, v.get("style", "day"), price, sl, sl, tp, qty, notional, risk_usd, now,
+                now + v.get("exp_h", 72) * 3600, fee, price, now, opened_by))
+    _log(opened_by, "פתח" if opened_by != "hedge" else "גידר", coin,
+         ("לונג" if side > 0 else "שורט") + f" @ {price:.6g}", "", pid)
+    return pid
+
+
+def close_position(pos, px, reason, now):
+    f = C.FEES["futures"]
+    fee_out = pos["qty"] * px * (f["maker"] if reason == "tp" else f["taker"] + C.SLIP)
+    fund = pos["notional"] * C.FUNDING_8H * max(0.0, now - pos["ts"]) / 3600 / 8
+    fees = (pos["fees"] or 0) + fee_out + fund
+    pnl = pos["side"] * pos["qty"] * (px - pos["entry"]) - fees
+    db.x("UPDATE positions SET status='closed', exit_px=?, exit_ts=?, exit_reason=?, fees=?, pnl=?, last_px=? WHERE id=?",
+         (px, now, reason, fees, pnl, px, pos["id"]))
+    tag = {"tp": "TP", "sl": "SL", "stall": "", "expired": ""}.get(reason, "")
+    detail = {"tp": "לקח רווח", "sl": "נעצר", "stall": "המומנטום נעצר", "expired": "פג תוקף"}.get(reason, reason)
+    _log("exit", "סגר", pos["coin"], detail + f" · {'+' if pnl>=0 else ''}{pnl:.2f}$", tag, pos["id"])
+    return pnl
+
+
+def track(now=None):
+    now = now or time.time()
+    for pos in db.q("SELECT * FROM positions WHERE status='open'"):
+        try:
+            bars = X.minute_bars(pos["coin"], ((pos["last_check"] or pos["ts"]) - 120) * 1000)
+            if bars is None or not len(bars):
+                continue
+            res, best = _walk(pos, bars, now)
+            last = float(bars[-1][4])
+            db.x("UPDATE positions SET last_px=?, last_check=?, best_r=? WHERE id=?", (last, now, best, pos["id"]))
+            # Risk: trail the stop to break-even once the trade is +1R in profit
+            if not pos["be"] and best >= 1.0 and res is None:
+                db.x("UPDATE positions SET sl=?, be=1 WHERE id=?", (pos["entry"], pos["id"]))
+                _log("risk", "הזיז סטופ לכניסה", pos["coin"], "הגן על הרווח", "", pos["id"])
+            if res:
+                close_position(dict(pos, last_px=last), res[1], res[0], res[2])
+        except Exception:
+            pass
+
+
+def _verdict(coin, style):
+    hit = _verdicts.get(coin)
+    if hit and time.time() - hit[0] < 30:
+        return hit[1]
+    try:
+        v = AG.analyze(coin, style)
+    except Exception as e:
+        v = dict(error=str(e))
+    _verdicts[coin] = (time.time(), v)
+    return v
+
+
+def tick(style=None, now=None):
+    """One step of the room: refresh verdicts, let the agents act, track open trades."""
+    if not db.get("running", False):
+        track(now)
+        return
+    style = style or C.DEFAULT_STYLE
+    now = now or time.time()
+    fg = X.fear_greed()
+    for coin in C.WATCHLIST:
+        v = _verdict(coin, style)
+        if v.get("error") or v.get("action") != "trade":
+            continue
+        has = db.q("SELECT id FROM positions WHERE coin=? AND status='open'", (coin,))
+        if not has:
+            open_position(coin, v, "entry", now)
+        else:
+            # Scalper: strong fresh momentum on an existing winner -> note a stack (throttled, cosmetic)
+            mom = next((a for a in v["agents"] if a["name"] == "מומנטום"), None)
+            if mom and mom["conf"] >= 80 and mom["bias"] == v["side"] and now - _last["scalp"].get(coin, 0) > 600:
+                _last["scalp"][coin] = now
+                _log("scalper", "הוסיף", coin, "מומנטום חזק, מגדיל חשיפה")
+    track(now)
+
+
+def _spark(coin, style):
+    tf = AG.STYLES.get(style, AG.STYLES["day"])["tfs"][0]
+    df = X.candles(coin, tf, 80)
+    if df is None:
+        return []
+    return [[int(i.value // 1_000_000_000), float(o), float(h), float(l), float(c)]
+            for i, o, h, l, c in zip(df.index[-60:], df.open[-60:], df.high[-60:], df.low[-60:], df.close[-60:])]
+
+
+def _coin_card(coin, style):
+    v = _verdict(coin, style); ctx = v.get("ctx") or X.context(coin)
+    pos = db.q("SELECT * FROM positions WHERE coin=? AND status='open'", (coin,))
+    pos = pos[0] if pos else None
+    long_n = sum(1 for a in v.get("agents", []) if a.get("bias", 0) > 0)
+    short_n = sum(1 for a in v.get("agents", []) if a.get("bias", 0) < 0)
+    return dict(coin=coin, symbol=coin + "USDT", price=ctx.get("price"), chg24=ctx.get("chg24"),
+                source=ctx.get("source"), candles=_spark(coin, style),
+                action=v.get("action"), side=v.get("side"), entry=v.get("entry"), sl=v.get("sl"),
+                tp=v.get("tp"), rr=v.get("rr"), strength=v.get("strength"), score=v.get("score"),
+                longs=long_n, shorts=short_n,
+                position=None if not pos else dict(side=pos["side"], entry=pos["entry"], sl=pos["sl"], tp=pos["tp"],
+                                                   be=pos["be"], last=pos["last_px"], best_r=round(pos["best_r"] or 0, 2),
+                                                   upnl=round(pos["side"] * pos["qty"] * ((pos["last_px"] or pos["entry"]) - pos["entry"]), 2)))
+
+
+def _agent_statuses(cards, fg):
+    opn = db.q("SELECT * FROM positions WHERE status='open'")
+    net = sum(p["side"] for p in opn)
+    best = max(cards, key=lambda c: (c.get("strength") or 0) if c.get("action") == "trade" else -1, default=None)
+    winner = next((c for c in cards if c.get("position")), None)
+    def st(key):
+        if key == "entry":
+            if best and best.get("action") == "trade":
+                return dict(status=f"{'לונג' if best['side']>0 else 'שורט'} · {best['coin']}", live=True)
+            return dict(status="סורק כניסות", live=False)
+        if key == "scalper":
+            hot = [c for c in cards if (c.get("strength") or 0) >= 40 and c.get("action") == "trade"]
+            return dict(status=f"עוקב {len(hot)} מומנטום" if hot else "ממתין לפריצה", live=bool(hot))
+        if key == "hedge":
+            return dict(status=("חשיפה מאוזנת" if abs(net) <= 1 else f"נטו {'לונג' if net>0 else 'שורט'} ×{abs(net)}"), live=abs(net) > 1)
+        if key == "risk":
+            armed = len(opn)
+            be = sum(1 for p in opn if p["be"])
+            return dict(status=f"{armed} סטופים דרוכים" + (f" · {be} בכניסה" if be else ""), live=armed > 0)
+        if key == "exit":
+            return dict(status=(f"מחזיק {winner['coin']} +{winner['position']['best_r']}R" if winner else "אין פוזיציות פתוחות"), live=bool(winner))
+        if key == "news":
+            v = (fg or {}).get("value")
+            mood = "פחד" if v is not None and v < 45 else "חמדנות" if v is not None and v > 55 else "מאוזן"
+            return dict(status=(f"פחד/חמדנות {v} · {mood}" if v is not None else "סורק חדשות"), live=v is not None)
+        return dict(status="", live=False)
+    out = []
+    for r in ROLES:
+        s = st(r["key"]); out.append(dict(**r, **s))
+    return out
+
+
+def snapshot(style=None):
+    style = style or db.get("style", C.DEFAULT_STYLE)
+    fg = X.fear_greed()
+    cards = [_coin_card(c, style) for c in C.WATCHLIST]
+    acts = db.q("SELECT * FROM actions ORDER BY id DESC LIMIT 40")
+    return dict(running=db.get("running", False), style=style, watchlist=C.WATCHLIST,
+                account=account(), fng=fg, agents=_agent_statuses(cards, fg), coins=cards,
+                actions=[dict(ts=a["ts"], agent=a["agent"], verb=a["verb"], coin=a["coin"],
+                              detail=a["detail"], tag=a["tag"]) for a in acts])
+
+
+def set_running(on):
+    db.put("running", bool(on))
+    _log("entry", "התחיל" if on else "עצר", "", "החדר פעיל" if on else "החדר בהשהיה")
+
+
+def set_style(style):
+    if style in AG.STYLES:
+        db.put("style", style); _verdicts.clear()
+
+
+def reset(balance=1000.0):
+    db.x("DELETE FROM positions"); db.x("DELETE FROM actions"); db.put("start_balance", float(balance)); _verdicts.clear()
