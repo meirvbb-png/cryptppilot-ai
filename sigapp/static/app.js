@@ -5,7 +5,7 @@ const S = { tab: "live", market: "", style: "", chartSig: null, chart: null, sta
 async function api(p, opt) {
   const r = await fetch(p, Object.assign({ headers: { "content-type": "application/json" }, credentials: "same-origin" }, opt));
   if (r.status === 401 && p !== "/api/login") { showLogin(); throw new Error("קוד גישה נדרש"); }
-  if (!r.ok) throw new Error(r.status); return r.json();
+  if (!r.ok) { let d = ""; try { d = (await r.json()).detail || ""; } catch (e) { } const er = new Error(d || r.status); er.detail = d; throw er; } return r.json();
 }
 function showLogin() {
   if ($("#login")) return;
@@ -35,7 +35,7 @@ function sigCard(s) {
   return `<div class="card tap" onclick="openSig(${s.id})">
     <div class="sig-head"><div><span class="sig-sym">${esc(s.symbol.replace(/USDT$/, ""))}</span>
       <span class="chip ${long ? "long" : "short"}">${long ? "▲ לונג" : "▼ שורט"}</span>
-      <span class="chip">${MKT[s.market]}</span> <span class="chip">${esc(s.style_he)} · ${esc(s.tf)}</span>${s.demo && s.demo.status === "sent" ? ' <span class="chip pass">🧪 בדמו</span>' : ""}</div>
+      <span class="chip">${MKT[s.market]}</span> <span class="chip">${esc(s.style_he)} · ${esc(s.tf)}</span>${s.demo && s.demo.status === "sent" ? ' <span class="chip pass">🧪 Bybit דמו</span>' : ""}${s.paper ? ` <span class="chip ${s.paper.status === "open" ? "warn" : s.paper.pnl > 0 ? "pass" : "fail"}">💼 ${s.paper.status === "open" ? "בתיק" : (s.paper.pnl > 0 ? "+" : "") + usd(s.paper.pnl)}</span>` : ""}</div>
       <div class="tiny muted" style="text-align:left">${s.status === "active" ? "לפני " + ago(s.ts) : RES[s.status]}</div></div>
     <div class="levels">
       <div class="lv e"><div class="l">כניסה</div><div class="v num">${fmt(s.entry)}</div></div>
@@ -317,6 +317,43 @@ function drawMC() {
   });
 }
 
+async function openPaper(id, btn) {
+  btn.disabled = true; btn.textContent = "פותח…";
+  try { const r = await api("/api/paper/open/" + id, { method: "POST" }); closeSheet(); setTab("paper"); }
+  catch (e) { alert("לא נפתח: " + (e.detail || e.message)); btn.disabled = false; btn.textContent = "💼 פתח בתיק הדמו של האפליקציה"; }
+}
+async function closePaper(id) {
+  if (!confirm("לסגור את העסקה עכשיו במחיר השוק?")) return;
+  const r = await api("/api/paper/close/" + id, { method: "POST" }); alert(`נסגרה: ${r.pnl >= 0 ? "+" : ""}${usd(r.pnl)}`); render();
+}
+async function resetPaper() {
+  const v = prompt("להתחיל תיק דמו חדש? כל העסקאות יימחקו. יתרת פתיחה ($):", "1000"); if (!v) return;
+  await api("/api/paper/reset", { method: "POST", body: JSON.stringify({ balance: +v }) }); render();
+}
+async function renderPaper() {
+  const d = await api("/api/paper"), a = d.account, st = d.stats;
+  const RESP = { tp: "✅ יעד", sl: "❌ סטופ", expired: "⏱ פג תוקף", manual: "✋ ידני" };
+  const row = t => { const live = t.status === "open", pnl = live ? t.upnl : t.pnl, risk = Math.abs(t.entry - t.sl) * t.qty;
+    return `<div class="card"><div class="sig-head"><div><span class="sig-sym">${esc(t.symbol.replace(/USDT$/, ""))}</span>
+      <span class="chip ${t.side > 0 ? "long" : "short"}">${t.side > 0 ? "▲ לונג" : "▼ שורט"}</span> <span class="chip">${MKT[t.market]}</span></div>
+      <b class="num ${cls(pnl)}" style="font-size:20px">${pnl >= 0 ? "+" : ""}${usd(pnl)}</b></div>
+      <div class="levels"><div class="lv e"><div class="l">כניסה</div><div class="v num">${fmt(t.entry)}</div></div>
+        <div class="lv s"><div class="l">סטופ</div><div class="v num">${fmt(t.sl)}</div></div><div class="lv t"><div class="l">יעד</div><div class="v num">${fmt(t.tp)}</div></div></div>
+      <div class="row tiny muted" style="margin-top:6px"><span>${live ? "עכשיו <span class='num'>" + fmt(t.last_px) + "</span> · " : "יציאה <span class='num'>" + fmt(t.exit_px) + "</span> · " + (RESP[t.status] || t.status) + " · "}
+        ${risk > 0 ? `<span class="num ${cls(pnl)}">${(pnl / risk).toFixed(2)}R</span> · ` : ""}שווי <span class="num">${usd(t.notional)}</span> · עמלות <span class="num">${usd(t.fees)}</span></span>
+        <span>${when(live ? t.ts : t.exit_ts)}</span></div>
+      ${live ? `<div class="btns"><button class="btn ghost" onclick="S.chartSig=${t.signal_id};S.chartTf=null;setTab('chart')">גרף</button><button class="btn red" onclick="closePaper(${t.id})">סגור עכשיו</button></div>` : ""}</div>`; };
+  return `<div class="card"><div class="row"><b>💼 תיק הדמו שלך</b><span class="chip pass">בלי חיבור ל-Bybit</span></div>
+    <div class="stat-grid" style="margin-top:10px">
+      <div class="kpi"><div class="l">שווי עכשיו</div><div class="v num">${usd(a.equity)}</div></div>
+      <div class="kpi"><div class="l">רווח/הפסד כולל</div><div class="v num ${cls(a.equity - a.start)}">${a.equity - a.start >= 0 ? "+" : ""}${usd(a.equity - a.start)}</div></div>
+      <div class="kpi"><div class="l">פתוח עכשיו</div><div class="v num ${cls(a.upnl)}">${a.upnl >= 0 ? "+" : ""}${usd(a.upnl)}</div></div>
+      <div class="kpi"><div class="l">יתרה פנויה</div><div class="v num">${usd(a.free)}</div></div></div>
+    <div class="tiny muted" style="margin-top:6px">התחלה ${usd(a.start)} · ${a.open} פתוחות · ${a.closed} נסגרו${st.n ? ` · הצלחה ${st.win}% · ממוצע רווח ${usd(st.avg_win)} · ממוצע הפסד ${usd(st.avg_loss)}` : ""}</div>
+    <div class="btns"><button class="btn ghost" onclick="setTab('live')">📣 לאיתותים</button><button class="btn ghost" onclick="resetPaper()">↺ תיק חדש</button></div></div>
+    <h2>עסקאות פתוחות (${d.open.length})</h2>${d.open.length ? d.open.map(row).join("") : '<div class="empty">אין עסקאות פתוחות. פתח איתות ולחץ "פתח בתיק הדמו".</div>'}
+    <h2>היסטוריה (${d.closed.length})</h2>${d.closed.map(row).join("") || '<div class="muted small">עוד אין עסקאות שנסגרו.</div>'}`;
+}
 async function openDemo(id, btn) {
   btn.disabled = true; btn.textContent = "שולח ל-Bybit…";
   try { const r = await api("/api/demo/open/" + id, { method: "POST" }); alert(`✅ נפתח בדמו: כמות ${r.qty}, סטופ ${r.sl}, יעד ${r.tp}`); openSig(id); render(); }
@@ -356,7 +393,10 @@ async function openSig(id) {
       <li>סטופ-לוס <b class="num">${fmt(s.sl)}</b> · טייק-פרופיט <b class="num">${fmt(s.tp)}</b></li>
       <li>אם לא הגיע ליעד או לסטופ עד <b>${when(s.expires)}</b>, סוגרים.</li></ol>
       ${z.capped ? '<div class="tiny" style="color:var(--amber)">הגודל הוגבל לפי המינוף/הכסף בחשבון, ולכן הסיכון בפועל קטן מהמוגדר.</div>' : ""}
-      ${s.status === "active" && !(s.demo && s.demo.status === "sent") && !(s.market === "spot" && s.side < 0) ? `<button class="btn green" style="width:100%;margin-top:8px" onclick="openDemo(${s.id}, this)">🧪 פתח את העסקה בחשבון הדמו</button>` : ""}
+      ${s.status === "active" && !(s.paper && s.paper.status === "open") && !(s.market === "spot" && s.side < 0) ? `<button class="btn green" style="width:100%;margin-top:8px;font-size:17px" onclick="openPaper(${s.id}, this)">💼 פתח בתיק הדמו של האפליקציה</button>
+        <div class="tiny muted" style="margin-top:4px">בלי חיבור ל-Bybit: מחיר חי, אותו סטופ ויעד, עמלות כמו ב-Bybit.</div>` : ""}
+      ${s.paper && s.paper.status === "open" ? '<div class="small" style="margin-top:8px;color:var(--amber)">💼 העסקה פתוחה בתיק הדמו ← לשונית "תיק דמו"</div>' : ""}
+      ${s.status === "active" && !(s.demo && s.demo.status === "sent") && !(s.market === "spot" && s.side < 0) ? `<button class="btn ghost" style="width:100%;margin-top:8px" onclick="openDemo(${s.id}, this)">🧪 פתח בחשבון הדמו של Bybit (אם חיברת)</button>` : ""}
       ${s.demo && s.demo.status === "sent" ? '<div class="small" style="margin-top:8px;color:var(--green)">✅ נפתח בחשבון הדמו, עם סטופ ויעד אצל Bybit</div>' : ""}
       <a class="btn ghost" style="display:block;text-align:center;text-decoration:none;margin-top:8px" href="${bybitUrl(s)}" target="_blank" rel="noopener">פתח ב-Bybit ↗</a></div>
     <div class="card tiny muted">נוצר ${when(s.ts)} מנר ${esc(s.bar_time)} · אסטרטגיה ${esc(s.strategy)}${c.oi ? ` · OI <span class="num">${usd(c.oi)}</span>` : ""}
@@ -377,11 +417,11 @@ async function header() {
   } catch (e) { $("#dot").className = "dot bad"; $("#hdrScan").textContent = "אין חיבור לשרת"; }
 }
 async function render() {
-  const f = { live: renderLive, journal: renderJournal, chart: renderChart, lab: renderLab, market: renderMarket, settings: renderSettings }[S.tab];
+  const f = { live: renderLive, paper: renderPaper, journal: renderJournal, chart: renderChart, lab: renderLab, market: renderMarket, settings: renderSettings }[S.tab];
   try { $("#view").innerHTML = await f(); } catch (e) { $("#view").innerHTML = `<div class="empty">שגיאה בטעינה (${esc(e.message)}). מנסה שוב…</div>`; }
 }
 function setTab(t) { S.tab = t; document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === t)); render(); }
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => setTab(b.dataset.tab));
 header(); render();
 setInterval(header, 15000);
-setInterval(() => { if (["live"].includes(S.tab) && $("#sheet").classList.contains("hidden")) render(); }, 30000);
+setInterval(() => { if (["live", "paper"].includes(S.tab) && $("#sheet").classList.contains("hidden")) render(); }, 15000);

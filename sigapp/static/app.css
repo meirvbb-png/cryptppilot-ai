@@ -147,3 +147,5 @@ h2::before{content:"";width:4px;height:16px;border-radius:2px;background:var(--o
   background:rgba(5,8,15,.85);color:var(--orange);font-size:20px;box-shadow:0 0 12px rgba(255,138,31,.3)}
 #chartWrap:fullscreen{background:#05080f} #chartWrap:fullscreen #chart{height:100vh!important;border-radius:0}
 .pseudo-fs{position:fixed!important;inset:0;z-index:50;background:#05080f} .pseudo-fs #chart{height:100vh!important}
+
+.tabs button{font-size:11px} .tabs button .ic{font-size:19px}

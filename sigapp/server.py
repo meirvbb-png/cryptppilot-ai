@@ -106,6 +106,8 @@ def _view(s, st):
     v["style_he"] = E.STYLE_HE.get(s["style"], s["style"])
     d = db.q("SELECT status, order_id FROM demo_orders WHERE signal_id=? ORDER BY id DESC LIMIT 1", (s["id"],))
     v["demo"] = d[0] if d else None
+    pp = db.q("SELECT id, status, pnl FROM paper_trades WHERE signal_id=? ORDER BY id DESC LIMIT 1", (s["id"],))
+    v["paper"] = pp[0] if pp else None
     return v
 
 
@@ -275,3 +277,60 @@ async def demo_open(sid: int):
         return await asyncio.to_thread(DEMO.open, r[0], z["qty"], int(st["lev"]))
     except Exception as e:
         raise HTTPException(400, str(e))
+
+
+# ---------------- in-app demo portfolio (no Bybit account needed) ----------------
+from . import paper as PP  # noqa: E402
+
+
+def _live_px(symbol, market, fallback):
+    t = (E.STATE["tickers"].get(market) or {}).get(symbol) or {}
+    try:
+        return float(t.get("lastPrice") or 0) or fallback
+    except (TypeError, ValueError):
+        return fallback
+
+
+@app.get("/api/paper")
+def paper_view():
+    opn = db.q("SELECT * FROM paper_trades WHERE status='open' ORDER BY ts DESC")
+    for t in opn:
+        t["last_px"] = _live_px(t["symbol"], t["market"], t["last_px"] or t["entry"])
+        t["upnl"] = t["side"] * t["qty"] * (t["last_px"] - t["entry"]) - t["fees"]
+    closed = db.q("SELECT * FROM paper_trades WHERE status!='open' ORDER BY exit_ts DESC LIMIT 200")
+    pn = [c["pnl"] for c in closed]
+    wins = [x for x in pn if x > 0]; losses = [x for x in pn if x <= 0]
+    acc = PP.account(); acc["upnl"] = sum(t["upnl"] + t["fees"] for t in opn); acc["equity"] = acc["balance"] + acc["upnl"]
+    return dict(account=acc, open=opn, closed=closed,
+                stats=dict(n=len(pn), win=round(100 * len(wins) / len(pn), 1) if pn else None, total=round(sum(pn), 2),
+                           avg_win=round(sum(wins) / len(wins), 2) if wins else None,
+                           avg_loss=round(sum(losses) / len(losses), 2) if losses else None))
+
+
+@app.post("/api/paper/open/{sid}")
+def paper_open(sid: int):
+    r = db.q("SELECT * FROM signals WHERE id=?", (sid,))
+    if not r or r[0]["status"] != "active":
+        raise HTTPException(400, "האיתות כבר לא פעיל")
+    s = r[0]; px = _live_px(s["symbol"], s["market"], s["last_px"] or s["entry"])
+    try:
+        tid = PP.open_trade(s, _size(s, _settings()), px)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return dict(id=tid, price=px)
+
+
+@app.post("/api/paper/close/{tid}")
+def paper_close(tid: int):
+    r = db.q("SELECT * FROM paper_trades WHERE id=? AND status='open'", (tid,))
+    if not r:
+        raise HTTPException(404)
+    px = _live_px(r[0]["symbol"], r[0]["market"], r[0]["last_px"] or r[0]["entry"])
+    return dict(pnl=PP.close_trade(r[0], px, "manual", time.time()))
+
+
+@app.post("/api/paper/reset")
+async def paper_reset(request: Request):
+    b = await request.json()
+    PP.reset(max(10.0, min(10_000_000.0, float(b.get("balance", 1000)))))
+    return PP.account()

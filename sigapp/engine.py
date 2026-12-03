@@ -234,6 +234,8 @@ async def run():
                 done[spec["id"]] = bar
                 await asyncio.to_thread(scan, spec)
         await asyncio.to_thread(track_once)
+        from . import paper
+        await asyncio.to_thread(paper.track_once)
         await asyncio.sleep(30)
 
 

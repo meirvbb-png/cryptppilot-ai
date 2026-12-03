@@ -149,3 +149,27 @@ def test_experimental_strategy_only_when_switched_on():
     db.set_setting("experimental_on", ["scalp_ict_fut"])
     assert "scalp_ict_fut" in {s["id"] for s in E.active_specs()}
     db.set_setting("experimental_on", [])
+
+
+def test_in_app_demo_portfolio_open_track_close():
+    from sigapp import paper as PP
+    PP.reset(1000)
+    sig = dict(id=42, symbol="AUSDT", market="futures", side=1, entry=100, sl=98, tp=106, expires=2e6)
+    size = dict(risk_usd=12.0)
+    tid = PP.open_trade(sig, size, 100.0, now=1e6)
+    t = db.q("SELECT * FROM paper_trades WHERE id=?", (tid,))[0]
+    assert t["qty"] == pytest.approx(6) and t["notional"] == pytest.approx(600) and t["fees"] > 0     # $12 risk / $2 stop
+    with pytest.raises(ValueError):
+        PP.open_trade(sig, size, 100.0)                                       # no duplicate
+    with pytest.raises(ValueError):
+        PP.open_trade(dict(sig, id=43), size, 107.0)                          # price already past the target
+    with pytest.raises(ValueError):
+        PP.open_trade(dict(sig, id=44, market="spot", side=-1, sl=102, tp=94), size, 100.0)   # spot cannot short
+    res, _ = E.walk(t, bars([[100, 101, 99.5, 100.5], [100.5, 106.5, 100, 106]]), 1.5e6)
+    pnl = PP.close_trade(t, res[1], res[0], res[2])
+    assert res[0] == "tp" and 35 < pnl < 36                                    # 6 x $6 = $36 minus fees
+    a = PP.account(); assert a["balance"] == pytest.approx(1000 + pnl) and a["open"] == 0 and a["closed"] == 1
+    tid2 = PP.open_trade(dict(sig, id=45), size, 100.0, now=1e6)
+    t2 = db.q("SELECT * FROM paper_trades WHERE id=?", (tid2,))[0]
+    assert PP.close_trade(t2, 98.0, "sl", 1e6 + 60) == pytest.approx(-12, abs=1)  # stop = about -$12 incl. fees
+    PP.reset(1000)
