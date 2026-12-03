@@ -16,9 +16,10 @@ FNG = {"ts": 0, "data": None}
 
 @asynccontextmanager
 async def lifespan(app):
-    task = asyncio.create_task(E.run())
+    tasks = [asyncio.create_task(E.run()), asyncio.create_task(E.track_loop())]
     yield
-    task.cancel()
+    for t in tasks:
+        t.cancel()
 
 
 app = FastAPI(lifespan=lifespan)

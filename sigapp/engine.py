@@ -219,6 +219,17 @@ def active_specs():
             or (s["verdict"] == "experimental" and s["id"] in exp_on)]
 
 
+async def track_loop():
+    """Demo-portfolio trades and signals are followed every 20 s, independent of the (slow) coin scans."""
+    from . import paper
+    while True:
+        try:
+            await asyncio.to_thread(paper.track_once)
+        except Exception as e:
+            log.warning("paper track: %s", e)
+        await asyncio.sleep(20)
+
+
 async def run():
     await asyncio.to_thread(refresh_universe); await asyncio.to_thread(refresh_tickers)
     last_uni = time.time(); done = {}
@@ -234,8 +245,6 @@ async def run():
                 done[spec["id"]] = bar
                 await asyncio.to_thread(scan, spec)
         await asyncio.to_thread(track_once)
-        from . import paper
-        await asyncio.to_thread(paper.track_once)
         await asyncio.sleep(30)
 
 
