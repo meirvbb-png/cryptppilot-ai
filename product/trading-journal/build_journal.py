@@ -91,6 +91,8 @@ for r in range(head + 1, head + NROWS + 1):
         tr[f"{colmap[name]}{r}"].fill = fill("0F1520")
     for j in range(len(cols)):
         cc = tr.cell(r, j + 1); cc.border = border; cc.font = Font(color=TEXT, size=10)
+        if cols[j][0] not in auto:
+            cc.fill = fill("0B0F17")                      # input cells: dark bg, readable light text
         if cols[j][0] in ("Entry", "Stop", "Target", "Exit"):
             cc.number_format = "#,##0.######"
         if cols[j][0] in ("Risk $", "Fees $", "Net P&L $"):
