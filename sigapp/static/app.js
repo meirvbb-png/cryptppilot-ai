@@ -65,12 +65,14 @@ const qs = st => `?status=${st}&market=${S.market}&style=${S.style}`;
 async function runAnalyze() {
   const v = $("#acoin").value.trim(); if (!v) return;
   S.analyzeCoin = v; S.analyzeData = "loading"; render();
-  try { S.analyzeData = await api("/api/analyze?symbol=" + encodeURIComponent(v)); }
+  const stl = S.analyzeStyle || "day";
+  try { S.analyzeData = await api("/api/analyze?symbol=" + encodeURIComponent(v) + "&style=" + stl); }
   catch (e) { S.analyzeData = { error: e.detail || "לא נמצא מטבע כזה" }; }
   render();
 }
 async function analyzePaper() {
-  try { const r = await api("/api/analyze/paper/" + encodeURIComponent(S.analyzeCoin), { method: "POST" }); alert("✅ נפתח בתיק הדמו"); setTab("paper"); }
+  const stl = S.analyzeStyle || "day";
+  try { const r = await api("/api/analyze/paper/" + encodeURIComponent(S.analyzeCoin) + "?style=" + stl, { method: "POST" }); alert("✅ נפתח בתיק הדמו"); setTab("paper"); }
   catch (e) { alert("לא נפתח: " + (e.detail || e.message)); }
 }
 function agentCard(a) {
@@ -84,9 +86,12 @@ function agentCard(a) {
 }
 async function renderAnalyze() {
   const d = S.analyzeData;
+  const stl = S.analyzeStyle || "day";
+  const sbtn = (v, l) => `<button class="${stl === v ? "on" : ""}" onclick="S.analyzeStyle='${v}';${d && d !== 'loading' ? 'runAnalyze()' : 'render()'}">${l}</button>`;
   const form = `<div class="pb-kicker">AI AGENTS · ניתוח מטבע</div>
     <div class="pb-title">מנתח <span class="hl">המטבעות</span></div>
-    <div class="tiny muted">הקלד שם מטבע (SOL, PEPE, BTC...). חמישה סוכנים מנתחים נתונים אמיתיים מ-MEXC/Bybit, מתווכחים, ונותנים עסקה אחת.</div>
+    <div class="tiny muted">הקלד שם מטבע (SOL, PEPE, BTC...). תשעה סוכנים מנתחים נתונים אמיתיים מ-MEXC/Bybit, מדד הפחד ומיצוב ההמון, מתווכחים, ונותנים עסקה אחת.</div>
+    <div class="chips" style="margin-top:8px">${sbtn("scalp", "⚡ סקאלפ")}${sbtn("day", "📅 יומי")}${sbtn("swing", "🌊 סווינג")}</div>
     <div class="row" style="gap:6px;margin:10px 0"><input id="acoin" placeholder="שם מטבע" value="${esc(S.analyzeCoin || "")}" onkeydown="if(event.key==='Enter')runAnalyze()" style="flex:1;direction:ltr;text-align:left;text-transform:uppercase">
       <button class="btn mc" style="padding:12px 18px" onclick="runAnalyze()">🧠 נתח</button></div>`;
   if (!d) return form + `<div class="empty">הקלד מטבע ולחץ "נתח".</div>`;
@@ -104,10 +109,13 @@ async function renderAnalyze() {
         <div class="tiny" style="margin-top:6px;color:${side ? "var(--green)" : "var(--red)"}">${esc(d.reason)}</div>
         <div class="btns"><button class="btn green" onclick="analyzePaper()">💼 פתח בתיק הדמו</button></div>`
       : `<div class="small" style="margin-top:6px;color:var(--amber)">${esc(d.reason)}</div>`}</div>`;
-  const verdict = `<div class="pb-card" style="margin-top:10px"><div class="pb-h">⚖️ ההחלטה המשותפת</div>
+  const reg = d.regime ? `<div class="pb-card" style="margin-top:10px"><div class="row"><b>🌍 מצב השוק</b>
+      <span class="chip" style="color:${d.regime.btc_bias > 0 ? "var(--green)" : d.regime.btc_bias < 0 ? "var(--red)" : "var(--muted)"}">${d.regime.btc_bias > 0 ? "BTC עולה" : d.regime.btc_bias < 0 ? "BTC יורד" : "דשדוש"}</span></div>
+      <div class="tiny muted" style="margin-top:4px">${esc(d.regime.note)}</div></div>` : "";
+  const verdict = `<div class="pb-card" style="margin-top:10px"><div class="pb-h">⚖️ ההחלטה המשותפת (${d.agree}/${d.n_agents})</div>
       <div class="rbar" style="background:linear-gradient(90deg,#7f1d1d,#1f2937 50%,#14532d)"><i style="right:calc(${50 + d.score / 2}% - 2px)"></i></div>
-      <div class="row tiny muted" style="margin-top:4px"><span>שורט</span><span>ציון ${d.score > 0 ? "+" : ""}${d.score} · עוצמה ${d.strength}%</span><span>לונג</span></div></div>`;
-  return form + head + verdict + `<h2>הסוכנים</h2>` + d.agents.map(agentCard).join("") +
+      <div class="row tiny muted" style="margin-top:4px"><span>שורט</span><span>ציון ${d.score > 0 ? "+" : ""}${d.score} · עוצמה ${d.strength}% · ${esc(d.style_he || "")}</span><span>לונג</span></div></div>`;
+  return form + head + reg + verdict + `<h2>הסוכנים</h2>` + d.agents.map(agentCard).join("") +
     `<div class="pb-take" style="margin-top:12px">💡 כל סוכן שוקל נתונים אמיתיים בלבד. זה ניתוח, לא הבטחת רווח. תרגל בדמו.</div>`;
 }
 async function renderLive() {

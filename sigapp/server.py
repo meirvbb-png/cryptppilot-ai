@@ -342,10 +342,12 @@ from . import agents as AG  # noqa: E402
 
 
 @app.get("/api/analyze")
-async def analyze(symbol: str):
+async def analyze(symbol: str, style: str = "day"):
     if not symbol or len(symbol) > 20:
         raise HTTPException(400, "שם מטבע לא תקין")
-    r = await asyncio.to_thread(AG.analyze, symbol)
+    if style not in AG.STYLES:
+        style = "day"
+    r = await asyncio.to_thread(AG.analyze, symbol, style)
     if r.get("error"):
         raise HTTPException(404, r["error"])
     st = _settings()
@@ -355,15 +357,18 @@ async def analyze(symbol: str):
 
 
 @app.post("/api/analyze/paper/{symbol}")
-async def analyze_paper(symbol: str):
-    r = await asyncio.to_thread(AG.analyze, symbol)
+async def analyze_paper(symbol: str, style: str = "day"):
+    if style not in AG.STYLES:
+        style = "day"
+    r = await asyncio.to_thread(AG.analyze, symbol, style)
     if r.get("action") != "trade":
         raise HTTPException(400, "אין עסקה לפתוח")
     now = time.time()
+    exp_h = r.get("exp_h", 72)
     sid = db.x("""INSERT INTO signals(ts,symbol,market,style,strategy,tf,side,entry,sl,tp,rr,expires,last_px,last_check,bar_time,context)
                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-               (now, r["symbol"], "futures", "analyzer", "AGENTS", r.get("tf", "4h"), r["side"], r["entry"], r["sl"], r["tp"],
-                r["rr"], now + 72 * 3600, r["entry"], now, "analyzer", json.dumps({"agents": [a["name"] for a in r["agents"]]})))
+               (now, r["symbol"], "futures", r.get("style", "analyzer"), "AGENTS", r.get("tf", "4h"), r["side"], r["entry"], r["sl"], r["tp"],
+                r["rr"], now + exp_h * 3600, r["entry"], now, "analyzer", json.dumps({"agents": [a["name"] for a in r["agents"]]})))
     sig = db.q("SELECT * FROM signals WHERE id=?", (sid,))[0]
     try:
         tid = PP.open_trade(sig, _size(sig, _settings()), r["entry"], now)

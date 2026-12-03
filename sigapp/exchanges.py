@@ -56,6 +56,45 @@ def candles(sym, tf, limit=300):
     return None
 
 
+_cache = {}
+
+
+def _cached(key, ttl, fn):
+    now = time.time(); hit = _cache.get(key)
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    try:
+        val = fn()
+    except Exception:
+        val = hit[1] if hit else None
+    _cache[key] = (now, val)
+    return val
+
+
+def fear_greed():
+    """Crypto Fear & Greed index (0-100). Free, works from anywhere. Cached 30 min."""
+    def _fetch():
+        d = _c.get("https://api.alternative.me/fng/", params={"limit": 1}).json()["data"][0]
+        return dict(value=int(d["value"]), label=d.get("value_classification", ""))
+    return _cached("fng", 1800, _fetch)
+
+
+def long_short(symbol):
+    """Binance global + top-trader long/short account ratio (1h). Works where Binance is reachable
+    (e.g. the tablet); returns None where it is geo-blocked, so the agent abstains cleanly. Cached 5 min."""
+    sym = _norm(symbol)
+
+    def _fetch():
+        g = _c.get("https://fapi.binance.com/futures/data/globalLongShortAccountRatio",
+                   params=dict(symbol=sym, period="1h", limit=1)).json()
+        t = _c.get("https://fapi.binance.com/futures/data/topLongShortPositionRatio",
+                   params=dict(symbol=sym, period="1h", limit=1)).json()
+        if not g or not t:
+            return None
+        return dict(crowd=float(g[0]["longShortRatio"]), top=float(t[0]["longShortRatio"]))
+    return _cached("ls:" + sym, 300, _fetch)
+
+
 def context(symbol):
     """Price, 24h change, funding, open interest and order-book imbalance. MEXC first, Bybit fallback."""
     sym = _norm(symbol); out = dict(symbol=sym, source=None)

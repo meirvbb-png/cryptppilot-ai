@@ -178,21 +178,28 @@ def test_in_app_demo_portfolio_open_track_close():
 def test_analyzer_agents_and_verdict(monkeypatch):
     import numpy as np, pandas as pd
     from sigapp import agents as AG
-    def fake_candles(sym, tf, limit=300):
+    tr = {"5min": 0.01, "15min": 0.02, "1h": 0.05, "4h": 0.1, "1d": 0.3}
+    def up_candles(sym, tf, limit=300):                       # realistic uptrend: drift + noise (real swings, real RSI)
         n = 300; idx = pd.date_range("2026-01-01", periods=n, freq="1h")
-        trend = {"15min": 0.02, "1h": 0.05, "4h": 0.1}[tf]
-        c = 100 + np.arange(n) * trend                       # clean uptrend on every timeframe
-        return pd.DataFrame(dict(open=c, high=c + 1, low=c - 1, close=c, volume=100.0), index=idx)
-    monkeypatch.setattr(AG.X, "candles", fake_candles)
-    monkeypatch.setattr(AG.X, "context", lambda s: dict(symbol="AUSDT", source="MEXC", price=115.0, chg24=5,
+        rng = np.random.default_rng(7)
+        steps = tr.get(tf, 0.05) + rng.normal(0, tr.get(tf, 0.05) * 0.6, n)
+        c = 100 + np.cumsum(np.abs(steps) * 0.5 + steps * 0.5)
+        hi = c + np.abs(rng.normal(0, 0.8, n)); lo = c - np.abs(rng.normal(0, 0.8, n))
+        return pd.DataFrame(dict(open=np.r_[c[0], c[:-1]], high=hi, low=lo, close=c, volume=100.0), index=idx)
+    monkeypatch.setattr(AG.X, "candles", up_candles)
+    monkeypatch.setattr(AG.X, "fear_greed", lambda: dict(value=50, label="Neutral"))
+    monkeypatch.setattr(AG.X, "long_short", lambda s: None)   # Binance geo-blocked -> positioning abstains
+    px = float(up_candles("A", "4h").close.iloc[-1])          # context price consistent with the candles
+    monkeypatch.setattr(AG.X, "context", lambda s: dict(symbol="AUSDT", source="MEXC", price=px, chg24=5,
                                                         turnover=5e8, oi=1e6, funding=0.01, book_imbalance=0.3))
     r = AG.analyze("A")
-    assert r["action"] == "trade" and r["side"] == 1 and r["entry"] == 115.0 and r["sl"] < 115 < r["tp"]
-    assert len(r["agents"]) == 5 and r["agents"][0]["bias"] == 1 and r["agents"][0]["conf"] >= 90   # trend aligned
-    assert r["rr"] >= 2
+    assert r["action"] == "trade" and r["side"] == 1 and r["sl"] < r["entry"] < r["tp"]
+    assert len(r["agents"]) == 9 and r["agents"][0]["bias"] == 1 and r["agents"][0]["conf"] >= 90   # trend aligned
+    assert r["rr"] >= 2 and r["regime"]["btc_bias"] == 1
     # a thin, extreme-funding coin -> the skeptic vetoes
     monkeypatch.setattr(AG.X, "context", lambda s: dict(symbol="BUSDT", source="MEXC", price=115.0, chg24=5,
                                                         turnover=100000, oi=1e6, funding=0.5, book_imbalance=0.0))
     v = AG.analyze("B")
     assert v["action"] == "no_trade" and any(a.get("veto") for a in v["agents"])
+    assert len(v["agents"]) == 9
     assert AG.analyze.__module__                               # smoke
