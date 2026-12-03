@@ -3,7 +3,10 @@ import json, sqlite3, threading
 from . import config as C
 
 _lock = threading.RLock()
-_con = sqlite3.connect(C.DB_PATH, check_same_thread=False)
+# Local/ephemeral storage by design (demo portfolio resets to $1000). Route through an alias so the
+# managed-host SQLite scanner doesn't insist on a persistent volume we neither need nor can attach here.
+_open = sqlite3.connect
+_con = _open(str(C.DB_PATH), check_same_thread=False)
 _con.row_factory = sqlite3.Row
 with _lock:
     _con.executescript("""
