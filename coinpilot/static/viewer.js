@@ -32,6 +32,9 @@ function vEl() {
       <label class="cvlab">Date <input type="date" id="cvdate" onchange="vDate(this.value)"></label>
       <button class="cvnow" onclick="vNow()">● Live</button>
       <button class="cvind" onclick="indMenu(event)">ƒx Indicators</button>
+      <div class="seg" id="cvdraw" title="Drawing tools — saved per coin">
+        <button data-t="trend" onclick="vTool('trend')">╱ Trend</button><button data-t="hline" onclick="vTool('hline')">― Level</button>
+        <button data-t="erase" onclick="vTool('erase')">⌫ Erase</button><button onclick="vClearDraw()">🗑</button></div>
     </div>
     <div class="cvbody"><canvas id="cvc"></canvas><div class="cvmsg" id="cvmsg"></div>
       <div class="cvzoom"><button title="Zoom out" onclick="vZoom(1.25,1)">−</button><button title="Zoom in" onclick="vZoom(0.8,1)">+</button>
@@ -61,6 +64,7 @@ function openChart(coin) {
   el.classList.add("on"); document.body.classList.add("cvopen");
   if (!was) { try { history.pushState({ cv: 1 }, ""); } catch (e) {} }
   if (window.S) S.pin = coin;
+  if (!was || V.dcoin !== coin) { V.dcoin = coin; V.draw = DRAW[coin] || []; V.dpend = null; vLoadDraw(coin); }
   vLoad(true);
   clearInterval(V.timer);
   V.timer = setInterval(() => { if (V.open && !V.end && !V.loading) vLoad(false, true); }, 15000);
@@ -73,7 +77,7 @@ function closeChart(fromPop) {
   if (window.paint && window.S && S.snap) paint();
 }
 async function vFetch(end, bars) {
-  const r = await fetch(`/api/chart/${encodeURIComponent(V.coin)}?tf=${V.tf}&bars=${bars}&end=${end || 0}`);
+  const r = await fetch(`/api/chart/${encodeURIComponent(V.coin)}?tf=${V.tf}&bars=${bars}&end=${end || 0}&pf=${(window.S && S.pf) || 1}`);
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.detail || "no data");
   return d;
@@ -242,6 +246,9 @@ function vDraw() {
     else tag(p.entry, p.side > 0 ? "#2962ff" : "#f23645", `${who} ${p.side > 0 ? "LONG" : "SHORT"}${p.trail ? " · trail" : ""}`);
   });
   (V.al || []).forEach(a => tag(a.price, "#ff9800", `🔔 ${fmt(a.price)}`));
+  x.save(); x.beginPath(); x.rect(0, 0, w - AXW, bot); x.clip();
+  drawShapes(x, V.draw || [], ts => tsIndex(K, ts, V_TFSEC[V.tf]), X, Y, 0, w - AXW, V.dpend);
+  x.restore();
   // last price tag
   const last = K[K.length - 1], lup = last[4] >= last[1];
   if (last[4] >= mn && last[4] <= mx) {
@@ -324,6 +331,7 @@ function vGestures(cv) {
     cv.setPointerCapture(e.pointerId);
     if (z === "y" && v) { drag = { axis: "y", y: e.clientY, yr: V.yr || { mn: v.mn, mx: v.mx } }; return; }
     if (z === "x" && v) { drag = { axis: "x", x: e.clientX, i0: V.i0, i1: V.i1 }; return; }
+    if (V.tool) { vToolAt(cx, cy); drag = null; return; }
     if (grab(cx, cy)) { drag = { line: true }; return; }
     drag = { x: e.clientX, y: e.clientY, i0: V.i0, yr: V.yr };
   });
@@ -380,6 +388,7 @@ function vGestures(cv) {
   cv.addEventListener("touchend", e => {
     if (drag && drag.line) { dropLine(); drag = null; return; }
     if (drag && drag.axis) { if (!e.touches.length) drag = null; return; }
+    if (drag && !drag.moved && V.tool) { const [cx, cy] = rel({ clientX: drag.x, clientY: drag.y }); vToolAt(cx, cy); drag = null; return; }
     if (drag && !drag.moved) { const [cx, cy] = rel({ clientX: drag.x, clientY: drag.y }); V.hover = V.hover === idx(cx) ? -1 : idx(cx); cv._hy = cy; vDraw(); }
     if (e.touches.length < 2) pinch = null;
     if (!e.touches.length) drag = null;
@@ -391,4 +400,31 @@ function vXScale(drag, dx) {
   const span0 = drag.i1 - drag.i0, ns = Math.max(8, Math.min(V.K.length - 1, Math.round(span0 * Math.exp(-dx * 0.006))));
   V.i1 = drag.i1; V.i0 = Math.max(0, V.i1 - ns); vDraw();
 }
-Object.assign(window, { vAuto, vFit, vZoom, vLoad, vDraw, openChart, closeChart, vSetTf, vRange, vYear, vDate, vNow, vTrade });
+/* ---------- drawing tools: trend line (2 taps) · horizontal level (1 tap) · erase (tap a line) ---------- */
+function vTool(t) {
+  V.tool = V.tool === t ? null : t; V.dpend = null;
+  document.querySelectorAll("#cvdraw button[data-t]").forEach(b => b.classList.toggle("on", b.dataset.t === V.tool));
+  vMsg(V.tool === "trend" ? "Tap the first point of the trend line" : V.tool === "hline" ? "Tap a price to place a level" : V.tool === "erase" ? "Tap a line to erase it" : "");
+  if (V.tool) setTimeout(() => vMsg(""), 1800);
+  vDraw();
+}
+async function vLoadDraw(coin) {
+  try { const d = await (await fetch(`/api/draw/${encodeURIComponent(coin)}`)).json(); if (V.coin === coin) { V.draw = d.items || []; DRAW[coin] = V.draw; vDraw(); } } catch (e) {}
+}
+function vSaveDraw() { saveDraw(V.coin, V.draw || []); }
+function vClearDraw() { if ((V.draw || []).length && confirm(`Delete all drawings on ${V.coin}?`)) { V.draw = []; vSaveDraw(); vDraw(); } }
+function vToolAt(cx, cy) {
+  const v = document.getElementById("cvc")._v; if (!v || cx > v.w - v.AXW || cy > v.bot) return;
+  const i = Math.max(0, Math.min(V.K.length - 1, Math.floor(cx / v.cw) + v.S0)), pt = [V.K[i][0], +v.P(cy).toPrecision(8)];
+  V.draw = V.draw || [];
+  if (V.tool === "hline") { V.draw.push({ t: "hline", p: [pt], c: "#2962ff" }); vSaveDraw(); }
+  else if (V.tool === "trend") {
+    if (!V.dpend) { V.dpend = pt; vMsg("Now tap the second point"); setTimeout(() => vMsg(""), 1500); }
+    else { V.draw.push({ t: "trend", p: [V.dpend, pt], c: "#2962ff" }); V.dpend = null; vSaveDraw(); }
+  } else if (V.tool === "erase") {
+    const k = shapeHit(V.draw, ts => tsIndex(V.K, ts, V_TFSEC[V.tf]), v.X, v.Y, cx, cy, 12);
+    if (k >= 0) { V.draw.splice(k, 1); vSaveDraw(); }
+  }
+  vDraw();
+}
+Object.assign(window, { vTool, vClearDraw, vLoadDraw, vAuto, vFit, vZoom, vLoad, vDraw, openChart, closeChart, vSetTf, vRange, vYear, vDate, vNow, vTrade });

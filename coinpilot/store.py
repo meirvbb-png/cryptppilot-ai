@@ -21,16 +21,27 @@ CREATE TABLE IF NOT EXISTS actions(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, agent TEXT, verb TEXT, coin TEXT, detail TEXT, tag TEXT, pos_id INTEGER);
 CREATE INDEX IF NOT EXISTS ix_act_ts ON actions(id DESC);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS portfolios(
+  id INTEGER PRIMARY KEY, name TEXT, style TEXT, start REAL, agents INTEGER DEFAULT 1, created REAL);
 CREATE TABLE IF NOT EXISTS alerts(
   id INTEGER PRIMARY KEY AUTOINCREMENT, coin TEXT, price REAL, dir INTEGER, note TEXT, ts REAL,
   status TEXT DEFAULT 'active', hit_ts REAL);
 """)
     for col in ("margin REAL", "lev REAL", "review TEXT", "review_ts REAL", "review_verdict TEXT", "trail REAL",
-                "journal TEXT", "order_type TEXT", "orig_qty REAL", "coach_at_open TEXT", "placed_ts REAL"):              # added later: user-chosen size / leverage
+                "journal TEXT", "order_type TEXT", "orig_qty REAL", "coach_at_open TEXT", "placed_ts REAL",
+                "pf INTEGER DEFAULT 1", "votes TEXT"):              # added later: user-chosen size / leverage
         try:
             _con.execute("ALTER TABLE positions ADD COLUMN " + col)
         except sqlite3.OperationalError:
             pass
+    # portfolio 1 = your main book (agents trade it in the room's style); 2-4 = one per strategy, agents only,
+    # so the three styles can be compared side by side on the same live market
+    if not _con.execute("SELECT 1 FROM portfolios").fetchone():
+        _sb = _con.execute("SELECT v FROM settings WHERE k='start_balance'").fetchone()
+        _sb = json.loads(_sb[0]) if _sb else 1000.0
+        import time as _t
+        for _row in ((1, "ראשי", None, _sb), (2, "סקאלפ", "scalp", _sb), (3, "יומי", "day", _sb), (4, "סווינג", "swing", _sb)):
+            _con.execute("INSERT INTO portfolios(id,name,style,start,agents,created) VALUES(?,?,?,?,1,?)", (*_row, _t.time()))
     _con.commit()
 
 

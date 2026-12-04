@@ -258,7 +258,7 @@ def regime():
 
 
 # ---------------- the judge -------------------------------------------------
-def analyze(symbol, style=DEFAULT_STYLE):
+def analyze(symbol, style=DEFAULT_STYLE, off=None):
     st = STYLES.get(style, STYLES[DEFAULT_STYLE])
     frames = _frames(symbol, st["tfs"])
     if not frames:
@@ -270,9 +270,13 @@ def analyze(symbol, style=DEFAULT_STYLE):
     a_pos = agent_positioning(symbol, ctx); a_lv = agent_levels(frames)
     a_news = agent_news_llm(NEWS.sentiment(dict(fng=(fg or {}).get("value"),
              moves=[(X.norm(symbol), ctx.get("chg24"))])))
-    core = [a_trend, a_struct, a_mom, a_flow, a_pos, a_mr, a_sent, a_lv, a_news]
+    every = [a_trend, a_struct, a_mom, a_flow, a_pos, a_mr, a_sent, a_lv, a_news]
+    off = set(off or [])
+    core = [a for a in every if a["name"] not in off]          # analysts you switched off don't vote
+    for a in every:
+        a["off"] = a["name"] in off
     a_skep = agent_skeptic(frames, ctx, core)
-    agents = core + [a_skep]
+    agents = every + [a_skep]
     score = sum(o["bias"] * o["conf"] for o in core)
     wsum = sum(o["conf"] for o in core) or 1
     direction = int(np.sign(score))

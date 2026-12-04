@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from . import agents as AG, config as C, data as X, review as RV, room as R, store as db
+from . import agents as AG, config as C, data as X, review as RV, room as R, store as db, replay as RP
 
 log = logging.getLogger("coinpilot")
 STATIC = C.ROOT / "static"
@@ -81,12 +81,12 @@ def service_worker():
 
 @app.get("/api/ping")
 def ping():
-    return dict(ok=True, sources=X.reachable(), watchlist=C.WATCHLIST)
+    return dict(ok=True, sources=X.reachable(), watchlist=R.watchlist())
 
 
 @app.get("/api/snapshot")
-async def snapshot(style: str = ""):
-    return await asyncio.to_thread(R.snapshot, style or None)
+async def snapshot(style: str = "", pf: int = 1):
+    return await asyncio.to_thread(R.snapshot, style or None, pf)
 
 
 @app.post("/api/room/start")
@@ -105,7 +105,7 @@ def room_style(style: str):
 
 
 @app.post("/api/room/reset")
-def room_reset(balance: float = 1000.0):
+def room_reset(balance: float = 100.0):
     R.reset(balance); return dict(ok=True)
 
 
@@ -115,14 +115,14 @@ async def room_tick():
 
 
 @app.get("/api/chart/{symbol}")
-async def chart(symbol: str, tf: str = "1h", end: int = 0, bars: int = 400):
+async def chart(symbol: str, tf: str = "1h", end: int = 0, bars: int = 400, pf: int = 1):
     coin = X.norm(symbol)
     if not coin.isalnum() or len(coin) > 15:
         raise HTTPException(400, "שם מטבע לא תקין")
     rows, src = await asyncio.to_thread(X.chart_history, coin, tf, end, bars)
     if not rows:
         raise HTTPException(404, f"אין נתוני גרף ל-{coin} בטווח הזה")
-    pos = await asyncio.to_thread(db.q, "SELECT id,side,entry,sl,tp,ts,opened_by,status,trail FROM positions WHERE coin=? AND status IN ('open','pending')", (coin,))
+    pos = await asyncio.to_thread(db.q, "SELECT id,side,entry,sl,tp,ts,opened_by,status,trail FROM positions WHERE coin=? AND status IN ('open','pending') AND pf=?", (coin, pf))
     al = await asyncio.to_thread(db.q, "SELECT id,price,dir,note FROM alerts WHERE coin=? AND status='active'", (coin,))
     return dict(coin=coin, tf=tf, source=src, candles=rows, positions=pos, alerts=al)
 
@@ -157,14 +157,15 @@ async def analyze(symbol: str, style: str = "day"):
 
 
 @app.post("/api/room/open/{symbol}")
-async def room_open(symbol: str, side: str = "long", amount: float = 0, lev: float = 0, limit: float = 0, trail: int = 0):
+async def room_open(symbol: str, side: str = "long", amount: float = 0, lev: float = 0, limit: float = 0, trail: int = 0,
+                    pf: int = 1, risk: float = 0):
     s = 1 if side in ("long", "buy", "1") else -1
     if amount and not (1 <= amount <= 1_000_000):
         raise HTTPException(400, "סכום לא תקין")
     lev = max(1.0, min(20.0, lev)) if lev else None
     if limit < 0:
         raise HTTPException(400, "מחיר לימיט לא תקין")
-    pid = await asyncio.to_thread(R.manual_open, X.norm(symbol), s, None, None, amount or None, lev, limit or None, bool(trail))
+    pid = await asyncio.to_thread(R.manual_open, X.norm(symbol), s, None, None, amount or None, lev, limit or None, bool(trail), pf, risk or None)
     if not pid:
         raise HTTPException(400, R.LAST_ERR["msg"] or "לא נפתחה עסקה")
     if not limit:
@@ -216,8 +217,8 @@ async def alert_del(aid: int):
 
 
 @app.get("/api/stats")
-async def stats():
-    return await asyncio.to_thread(R.stats)
+async def stats(pf: int = 1):
+    return await asyncio.to_thread(R.stats, pf)
 
 
 @app.get("/api/journal")
@@ -229,12 +230,12 @@ async def journal(ai: int = 0):
 
 
 @app.post("/api/room/close/{symbol}")
-async def room_close(symbol: str, id: int = 0):
+async def room_close(symbol: str, id: int = 0, pf: int = 1):
     coin = X.norm(symbol)
     if id:
         rows = await asyncio.to_thread(db.q, "SELECT * FROM positions WHERE id=? AND status='open'", (id,))
     else:
-        rows = await asyncio.to_thread(db.q, "SELECT * FROM positions WHERE coin=? AND status='open' ORDER BY (opened_by='you') DESC, id", (coin,))
+        rows = await asyncio.to_thread(db.q, "SELECT * FROM positions WHERE coin=? AND status='open' AND pf=? ORDER BY (opened_by='you') DESC, id", (coin, pf))
     if not rows:
         raise HTTPException(404, "אין פוזיציה פתוחה למטבע הזה")
     pos = rows[0]
@@ -245,7 +246,7 @@ async def room_close(symbol: str, id: int = 0):
 
 
 @app.post("/api/analyze/paper/{symbol}")
-async def analyze_paper(symbol: str, style: str = "day", amount: float = 0, lev: float = 0):
+async def analyze_paper(symbol: str, style: str = "day", amount: float = 0, lev: float = 0, pf: int = 1):
     if style not in AG.STYLES:
         style = "day"
     r = await asyncio.to_thread(AG.analyze, symbol, style)
@@ -253,8 +254,90 @@ async def analyze_paper(symbol: str, style: str = "day", amount: float = 0, lev:
         raise HTTPException(400, "אין עסקה לפתוח כרגע")
     if amount and 1 <= amount <= 1_000_000:
         r = dict(r, amount=amount, lev=max(1.0, min(20.0, lev)) if lev else None)
-    pid = await asyncio.to_thread(R.open_position, X.norm(symbol), r, "you")
+    pid = await asyncio.to_thread(R.open_position, X.norm(symbol), r, "you", None, pf)
     if not pid:
         raise HTTPException(400, R.LAST_ERR["msg"] or "לא נפתחה עסקה")
     asyncio.create_task(asyncio.to_thread(RV.review_and_store, pid))
     return dict(position_id=pid)
+
+
+# ---------------- v9: watchlist, drawings, size calc, analysts, replay, daily, portfolios ----------
+@app.get("/api/watchlist")
+def wl_get():
+    return dict(watchlist=R.watchlist(), default=C.WATCHLIST)
+
+
+@app.post("/api/watchlist")
+async def wl_set(request: Request):
+    body = await request.json()
+    err = await asyncio.to_thread(R.set_watchlist, body.get("coins") or [])
+    if err:
+        raise HTTPException(400, err)
+    return dict(watchlist=R.watchlist())
+
+
+@app.get("/api/draw/{coin}")
+def draw_get(coin: str):
+    return dict(coin=X.norm(coin), items=db.get("draw:" + X.norm(coin), []))
+
+
+@app.put("/api/draw/{coin}")
+async def draw_put(coin: str, request: Request):
+    items = (await request.json()).get("items") or []
+    clean = []
+    for it in items[:60]:                                  # trend / hline only, numbers only
+        if it.get("t") in ("trend", "hline", "ray"):
+            try:
+                clean.append(dict(t=it["t"], p=[[int(a), float(b)] for a, b in it.get("p", [])][:2],
+                                  c=str(it.get("c") or "#2962ff")[:9]))
+            except Exception:
+                pass
+    db.put("draw:" + X.norm(coin), clean)
+    return dict(ok=True, n=len(clean))
+
+
+@app.get("/api/size/{symbol}")
+async def size_calc(symbol: str, side: str = "long", risk: float = 1.0, lev: float = 5, pf: int = 1, limit: float = 0):
+    risk = max(0.1, min(10.0, risk)); lev = max(1.0, min(50.0, lev))
+    r = await asyncio.to_thread(R.size, X.norm(symbol), 1 if side != "short" else -1, risk, lev, pf, limit or None)
+    if not r:
+        raise HTTPException(404, "אין מחיר חי למטבע הזה")
+    return r
+
+
+@app.get("/api/analysts")
+async def analysts(pf: int = 0):
+    return await asyncio.to_thread(R.analysts_board, pf or None)
+
+
+@app.post("/api/analysts/toggle")
+async def analysts_toggle(name: str, on: int = 1):
+    err = await asyncio.to_thread(R.toggle_analyst, name, bool(on))
+    if err:
+        raise HTTPException(400, err)
+    return await asyncio.to_thread(R.analysts_board, None)
+
+
+@app.get("/api/replay/{symbol}")
+async def replay(symbol: str, date: str, style: str = "day", days: float = 0):
+    if style not in AG.STYLES:
+        style = "day"
+    r = await asyncio.to_thread(RP.replay, X.norm(symbol), date, style, days or None, R.analysts_off())
+    if r.get("error"):
+        raise HTTPException(400, r["error"])
+    return r
+
+
+@app.get("/api/daily")
+async def daily(pf: int = 1, day: str = ""):
+    return await asyncio.to_thread(R.daily, pf, day or None)
+
+
+@app.get("/api/portfolios")
+async def portfolios():
+    return await asyncio.to_thread(R.portfolios_summary)
+
+
+@app.post("/api/portfolios/{pf}/agents")
+def pf_agents(pf: int, on: int = 1):
+    R.set_pf_agents(pf, bool(on)); return dict(ok=True)

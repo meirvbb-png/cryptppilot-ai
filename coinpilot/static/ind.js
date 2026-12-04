@@ -193,3 +193,57 @@ async function commitLine(p, k, val) {
 }
 
 Object.assign(window, { IND, indMenu, NOTE, addAlert, delAlert, lineHit, commitLine });
+
+/* ---------- drawings (trend lines / levels), saved on the server per coin ---------- */
+const DRAW = {};
+function saveDraw(coin, items) {
+  DRAW[coin] = items;
+  fetch(`/api/draw/${encodeURIComponent(coin)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ items }) }).catch(() => {});
+}
+function loadDrawOnce(coin, cb) {
+  if (DRAW[coin] || loadDrawOnce.busy[coin]) return;
+  loadDrawOnce.busy[coin] = 1;
+  fetch(`/api/draw/${encodeURIComponent(coin)}`).then(r => r.json()).then(d => { DRAW[coin] = d.items || []; cb && cb(); }).catch(() => {});
+}
+loadDrawOnce.busy = {};
+/* candle index (fractional, may be outside the loaded range) for a timestamp */
+function tsIndex(K, ts, sec) {
+  const n = K.length; if (!n) return 0;
+  if (ts <= K[0][0]) return (ts - K[0][0]) / sec;
+  if (ts >= K[n - 1][0]) return n - 1 + (ts - K[n - 1][0]) / sec;
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (K[m][0] <= ts) lo = m; else hi = m; }
+  return lo + (ts - K[lo][0]) / ((K[hi][0] - K[lo][0]) || sec);
+}
+function drawShapes(x, items, idxOf, X, Y, x0, x1, pend) {
+  x.lineWidth = 1.5;
+  items.forEach(it => {
+    x.strokeStyle = it.c || "#2962ff"; x.fillStyle = it.c || "#2962ff";
+    if (it.t === "hline") {
+      const yy = Y(it.p[0][1]); x.setLineDash([]); x.beginPath(); x.moveTo(x0, yy); x.lineTo(x1, yy); x.stroke();
+      x.font = "bold 10px -apple-system,sans-serif"; x.textAlign = "left"; x.fillText(fmt(it.p[0][1]), x0 + 4, yy - 4);
+    } else if (it.p.length === 2) {
+      const ax = X(idxOf(it.p[0][0])), ay = Y(it.p[0][1]), bx = X(idxOf(it.p[1][0])), by = Y(it.p[1][1]);
+      const k = bx !== ax ? (by - ay) / (bx - ax) : 0, ex = x1, ey = by + k * (ex - bx);   // extend to the right like a ray
+      x.beginPath(); x.moveTo(ax, ay); x.lineTo(bx !== ax ? ex : bx, bx !== ax ? ey : by); x.stroke();
+      [[ax, ay], [bx, by]].forEach(([px, py]) => { x.beginPath(); x.arc(px, py, 2.5, 0, 7); x.fill(); });
+    }
+  });
+  if (pend) { x.fillStyle = "#2962ff"; x.beginPath(); x.arc(X(idxOf(pend[0])), Y(pend[1]), 4, 0, 7); x.fill(); }
+  x.lineWidth = 1;
+}
+function shapeHit(items, idxOf, X, Y, cx, cy, tol) {
+  let best = -1, bd = tol;
+  items.forEach((it, k) => {
+    let d;
+    if (it.t === "hline") d = Math.abs(Y(it.p[0][1]) - cy);
+    else {
+      const ax = X(idxOf(it.p[0][0])), ay = Y(it.p[0][1]), bx = X(idxOf(it.p[1][0])), by = Y(it.p[1][1]);
+      if (bx === ax) d = Math.abs(cx - ax);
+      else { const kk = (by - ay) / (bx - ax); d = cx < Math.min(ax, bx) - tol ? 1e9 : Math.abs(ay + kk * (cx - ax) - cy) / Math.sqrt(1 + kk * kk); }
+    }
+    if (d < bd) { bd = d; best = k; }
+  });
+  return best;
+}
+Object.assign(window, { DRAW, saveDraw, loadDrawOnce, tsIndex, drawShapes, shapeHit });
