@@ -13,3 +13,7 @@ sigapp.env
 pinelab/node_modules/
 coinpilot_data/
 *.db
+
+# playwright + local screenshots
+.playwright-mcp/
+cp-current-ui.png
