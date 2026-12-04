@@ -527,3 +527,23 @@ html.dark img,html.dark .ic,html.dark .bnav i,html.dark .thm,html.dark .cur svg{
 @media (max-width:700px){.cmpwrap{height:260px}.prw{height:260px}}
 .gnote{position:fixed;left:50%;transform:translateX(-50%);bottom:70px;z-index:99;background:#1e222d;color:#fff;border-radius:10px;padding:10px 14px;max-width:min(560px,92vw);font-size:13px;box-shadow:0 6px 24px #0004}
 .gnote button{margin-inline-start:8px;border:0;border-radius:6px;padding:3px 10px;background:#2962ff;color:#fff}
+
+/* ================= v11: scanner signals ================= */
+.sigf{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.sigf button{border:0;background:#fff;padding:4px 10px}.sigf button+button{border-left:1px solid var(--line)}
+.sigf button.on{background:#2962ff;color:#fff;font-weight:700}
+.sgl{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:8px;padding:8px 10px}
+.sgcard{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff}
+.sgcard.done{opacity:.72}
+.sgh{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.sgh .sp,.sgb .sp{flex:1}
+.sgh .side.l{color:#089981}.sgh .side.s{color:#f23645}
+.sgcoin{font-size:15px;cursor:pointer;text-decoration:underline dotted}
+.sgst{font-weight:700;font-size:12px}
+.sglv{display:flex;flex-wrap:wrap;gap:4px 12px;margin:6px 0;font-size:12.5px;color:#787b86}.sglv b{color:#131722}
+.sgwhy{display:flex;flex-wrap:wrap;gap:4px}
+.sgwhy span{background:#eef2ff;color:#2962ff;border-radius:10px;padding:1px 8px;font-size:11.5px}
+.sgb{display:flex;align-items:center;gap:6px;margin-top:7px}
+.sgtake{border:0;border-radius:8px;padding:6px 14px;font-weight:700;color:#fff}
+.sgtake.bu{background:#2962ff}.sgtake.s{background:#f23645}
+.sgc{display:inline-block;background:#f0f3fa;border-radius:10px;padding:1px 8px;margin:2px;font-size:12px}.sgc i{font-style:normal}
+@media (max-width:700px){.sgl{grid-template-columns:1fr;padding:6px}}

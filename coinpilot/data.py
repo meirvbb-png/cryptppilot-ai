@@ -172,6 +172,11 @@ def minute_bars(symbol, since_ms):
     return None
 
 
+def tickers():
+    """Every MEXC perpetual's 24h ticker in one call (the scanner's view of the whole market)."""
+    return _cached("tickers", 60, lambda: _c.get("https://contract.mexc.com/api/v1/contract/ticker").json().get("data") or [])
+
+
 def context(symbol):
     coin = norm(symbol)
     return _cached("ctx:" + coin, 45, lambda: _context(coin))

@@ -1,7 +1,7 @@
 /* CoinPilot service worker: makes the app installable and opens instantly.
    App shell = network-first with cache fallback; live data (/api) always goes to the network. */
-const CACHE = "cp-v10";
-const SHELL = ["/", "/static/app.css?v=10", "/static/ind.js?v=10", "/static/v9.js?v=10", "/static/v10.js?v=10", "/static/app.js?v=10", "/static/viewer.js?v=10", "/static/icon-192.png"];
+const CACHE = "cp-v11";
+const SHELL = ["/", "/static/app.css?v=11", "/static/ind.js?v=11", "/static/v9.js?v=11", "/static/v10.js?v=11", "/static/v11.js?v=11", "/static/app.js?v=11", "/static/viewer.js?v=11", "/static/icon-192.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {})); self.skipWaiting(); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", e => {

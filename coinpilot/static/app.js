@@ -7,7 +7,7 @@ const LS = { get(k, d) { try { const v = localStorage.getItem("cp_" + k); return
 const S = { otype: LS.get("otype", "market"), trail: LS.get("trail", false), drag: null, stats: null, jr: null, ctf: LS.get("ctf", {}), cv: {}, cells: {}, amount: LS.get("amount9", 10), lev: LS.get("lev", 5), pf: LS.get("pf", 1), amode: LS.get("amode", "usd"), risk: LS.get("risk", 1),
   screen: LS.get("screen", window.innerWidth <= 900 ? "trade" : "all"), pin: null, snap: null, style: "day", bp: "mine", busy: {}, upHist: {}, eqHist: [], seen: 0, cur: {}, reply: null, sel: null };
 const AG = ["entry", "scalper", "hedge", "risk", "exit", "news"];
-const COL = { coach: "#0ea5e9", you: "#131722", entry: "#22ab94", scalper: "#d500f9", hedge: "#7c4dff", risk: "#ff6d00", exit: "#00c853", news: "#ffd600" };
+const COL = { scanner: "#e91e63", coach: "#0ea5e9", you: "#131722", entry: "#22ab94", scalper: "#d500f9", hedge: "#7c4dff", risk: "#ff6d00", exit: "#00c853", news: "#ffd600" };
 const STYLES = [["scalp", "scalp"], ["day", "day"], ["swing", "swing"]];
 const COINCOL = { BTC: "#f7931a", ETH: "#627eea", SOL: "#9945ff", XRP: "#23292f", DOGE: "#c2a633", PEPE: "#4c9a2a", BNB: "#f3ba2f", ADA: "#0033ad" };
 
@@ -35,6 +35,7 @@ function actText(a) {
     const side = a.verb.endsWith("BUY") ? "BUY" : "SELL";
     return (a.agent === "scalper" ? "Added " : "Clicked ") + side + " · " + c;
   }
+  if (a.verb === "מצא איתות") return "Signal · " + c;
   if (a.verb === "סגר") {
     const r = REASON.find(([h]) => (a.detail || "").startsWith(h));
     return "Closed " + c + " · " + (r ? r[1] : "exit");
@@ -347,8 +348,8 @@ function paintStrip() {
     <span>Win rate<b class="num">${a.win != null ? a.win + "%" : "—"}</b></span>
     <span>Fees<b class="num">${usd(t.fees || 0)}</b></span>`;
 }
-const TABS = [["mine", "My Trades"], ["pos", "Positions"], ["ord", "Orders"], ["hist", "Order History"], ["day", "Summary"], ["perf", "Performance"], ["jr", "Trading Journal"], ["bal", "Balance History"], ["ana", "Analysts"], ["rp", "Replay"], ["pr", "Practice"], ["log", "Activity"]];
-const SCREENS = { trade: ["📈", "Trade", []], trades: ["💼", "Trades", ["mine", "pos", "ord", "hist", "pr"]], account: ["💰", "Account", ["day", "perf", "jr", "bal"]], agents: ["🤖", "Agents", ["ana", "rp", "log"]] };
+const TABS = [["mine", "My Trades"], ["pos", "Positions"], ["ord", "Orders"], ["hist", "Order History"], ["day", "Summary"], ["perf", "Performance"], ["jr", "Trading Journal"], ["bal", "Balance History"], ["sig", "🔭 Signals"], ["ana", "Analysts"], ["rp", "Replay"], ["pr", "Practice"], ["log", "Activity"]];
+const SCREENS = { trade: ["📈", "Trade", []], trades: ["💼", "Trades", ["mine", "pos", "ord", "hist", "pr"]], account: ["💰", "Account", ["day", "perf", "jr", "bal"]], agents: ["🤖", "Agents", ["sig", "ana", "rp", "log"]] };
 function screenTabs() { const sc = SCREENS[S.screen]; return sc && sc[2].length ? TABS.filter(t => sc[2].includes(t[0])) : TABS; }
 function agPill(ag) { return `<span class="agp ${ag}" style="background:${COL[ag] || "#787b86"}">${esc(ag)}</span>`; }
 function coinIc(c) { return `<span class="ic" style="background:${COINCOL[c] || "#787b86"}">${esc(c.slice(0, 1))}</span>`; }
@@ -406,6 +407,8 @@ function paintBottom() {
     h = analystsView();
   } else if (S.bp === "rp") {
     h = replayView();
+  } else if (S.bp === "sig") {
+    h = signalsView();
   } else if (S.bp === "pr") {
     h = practiceView();
   } else if (S.bp === "perf") {

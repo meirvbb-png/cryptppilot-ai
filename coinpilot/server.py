@@ -1,5 +1,5 @@
 """CoinPilot server: the live agent room + a single-coin analyzer, on real data with a demo portfolio."""
-import asyncio, hmac, logging
+import asyncio, hmac, logging, time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from .compat import guard_otel
 guard_otel()
-from . import agents as AG, config as C, data as X, review as RV, room as R, store as db, replay as RP
+from . import agents as AG, config as C, data as X, review as RV, room as R, store as db, replay as RP, scanner as SC
 
 log = logging.getLogger("coinpilot")
 STATIC = C.ROOT / "static"
@@ -23,6 +23,10 @@ async def lifespan(app):
             R.set_running(True)
         except Exception as e:
             log.warning("autorun: %s", e)
+    try:
+        SC.init()
+    except Exception as e:
+        log.warning("scanner init: %s", e)
     task = asyncio.create_task(_loop())
     try:
         yield
@@ -34,6 +38,8 @@ async def _loop():
     while True:
         try:
             await asyncio.to_thread(R.tick)
+            if time.time() - SC._state["last"] >= SC.EVERY and not SC._state["running"]:
+                asyncio.create_task(asyncio.to_thread(SC.sweep))      # market-wide scan, in the background
         except Exception as e:
             log.warning("tick: %s", e)
         await asyncio.sleep(TICK_SECONDS)
@@ -359,14 +365,34 @@ def health():
         R.account(1); R.portfolios_summary(); checks["room"] = True
     except Exception:
         checks["room"] = False
-    checks["ui"] = all((STATIC / f).exists() for f in ("index.html", "app.js", "v9.js", "v10.js", "viewer.js", "ind.js", "app.css"))
+    checks["ui"] = all((STATIC / f).exists() for f in ("index.html", "app.js", "v9.js", "v10.js", "v11.js", "viewer.js", "ind.js", "app.css"))
     ok = all(checks.values())
     guard = []
     try:
         guard = (C.DATA_DIR / "guard.log").read_text().strip().splitlines()[-5:]
     except Exception:
         pass
-    return JSONResponse(dict(ok=ok, checks=checks, version="v10", guard=guard), status_code=200 if ok else 503)
+    return JSONResponse(dict(ok=ok, checks=checks, version="v11", guard=guard), status_code=200 if ok else 503)
+
+
+@app.get("/api/signals")
+async def signals():
+    return await asyncio.to_thread(SC.board)
+
+
+@app.post("/api/signals/scan")
+async def signals_scan():
+    await asyncio.to_thread(SC.sweep, True)
+    return await asyncio.to_thread(SC.board)
+
+
+@app.post("/api/signals/{sid}/take")
+async def signals_take(sid: int, pf: int = 1, amount: float = 10, lev: float = 5):
+    pid, err = await asyncio.to_thread(SC.take, sid, pf, amount, lev)
+    if not pid:
+        raise HTTPException(400, err or "לא ניתן לפתוח")
+    asyncio.create_task(asyncio.to_thread(RV.review_and_store, pid))
+    return dict(ok=True, pid=pid)
 
 
 @app.post("/api/analysts/auto")

@@ -418,7 +418,7 @@ def tick(style=None, now=None):
         return
     now = now or time.time()
     # the main book trades every tick; the strategy books take turns (one per tick) to keep the server light
-    books = [p for p in portfolios() if p["agents"]]
+    books = [p for p in portfolios() if p["agents"] and p["id"] != 5]     # 5 = the scanner's book, fed by scanner.py
     others = [p for p in books if p["id"] != 1]
     _last["rr"] = (_last.get("rr", -1) + 1) % max(1, len(others))
     turn = [p for p in books if p["id"] == 1] + (others[_last["rr"]:_last["rr"] + 1] if others else [])
