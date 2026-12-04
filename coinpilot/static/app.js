@@ -710,7 +710,7 @@ function cellGestures(cell) {
 }
 function pin(coin) { const c = document.querySelector(`.cell[data-coin="${coin}"]`); if (c && c._noclick && Date.now() - c._noclick < 400) return; S.pin = coin; paint(); }
 function showChart(coin) {
-  if (window.V && V.open) return;
+  if (typeof V !== "undefined" && V.open) return;
   const cell = document.querySelector(`.cell[data-coin="${coin}"]`); if (!cell) return;
   cell.scrollIntoView({ behavior: "smooth", block: "center" });
   cell.classList.remove("flash"); void cell.offsetWidth; cell.classList.add("flash");

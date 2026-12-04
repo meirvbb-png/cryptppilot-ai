@@ -23,7 +23,7 @@ function vEl() {
       <input id="cvany" placeholder="any coin…" onkeydown="if(event.key==='Enter'&&this.value.trim()){openChart(this.value.trim());this.value=''}">
       <div class="cvq num" id="cvq"></div>
       <span class="sp"></span>
-      <div class="seg" id="cvmode"><button data-m="cp" onclick="vMode('cp')" title="CoinPilot chart: your trades, the agents' view, draggable SL / TP">CoinPilot</button><button data-m="tv" onclick="vMode('tv')" title="The real TradingView chart: all its indicators and drawing tools">TradingView</button></div>
+      <div class="seg" id="cvmode"><button data-m="lw" onclick="vMode('lw')" title="Pro chart (TradingView Lightweight Charts) — the agents draw on it: trades, SL / TP, structure, signals">📈 Pro</button><button data-m="cp" onclick="vMode('cp')" title="The classic CoinPilot canvas chart">Classic</button><button data-m="tv" onclick="vMode('tv')" title="The real TradingView chart: all its indicators and drawing tools">TradingView</button></div>
       <button class="cvx" onclick="closeChart()" title="Close">✕</button>
     </div>
     <div class="cvbar">
@@ -42,7 +42,7 @@ function vEl() {
         <button data-t="erase" onclick="vTool('erase')" title="Erase a drawing">⌫</button><button onclick="vClearDraw()" title="Delete all drawings">🗑</button></div>
     </div>
     <div class="cvtv" id="cvtv"><div class="cvtvpos" id="cvtvpos"></div><div class="cvtvw" id="cvtvw"></div></div>
-    <div class="cvbody"><canvas id="cvc"></canvas><div class="cvmsg" id="cvmsg"></div><div class="cvleg" id="cvleg"></div>
+    <div class="cvbody"><canvas id="cvc"></canvas><div id="cvlw"></div><canvas id="cvlwo"></canvas><div class="cvmsg" id="cvmsg"></div><div class="cvleg" id="cvleg"></div>
       <button class="cvgo" id="cvgo" title="Scroll to the latest candle" onclick="vToNow()">»</button>
       <div class="cvzoom"><button title="Zoom out" onclick="vZoom(1.25,1)">−</button><button title="Zoom in" onclick="vZoom(0.8,1)">+</button>
         <button title="Reset view" onclick="vFit()">⟲</button><button class="au" id="cvauto" title="Auto-scale prices" onclick="vAuto()">A</button></div></div>
@@ -54,7 +54,7 @@ function vEl() {
     </div>`;
   document.body.appendChild(el);
   const cv = document.getElementById("cvc");
-  vGestures(cv);
+  vGestures(cv); if (window.lwGestures) lwGestures();
   window.addEventListener("resize", () => V.open && vDraw());
   window.addEventListener("keydown", e => { if (V.open && e.key === "Escape") closeChart(); });
   window.addEventListener("popstate", () => { if (V.open) closeChart(true); });
@@ -192,12 +192,13 @@ function vChrome() {
 }
 /* ---------- TradingView mode: the official Advanced Chart widget, on the same MEXC perpetual ---------- */
 const TV_IV = { "1m": "1", "5m": "5", "15m": "15", "30m": "30", "1h": "60", "4h": "240", "1D": "D", "1W": "W", "1M": "M" };
-function vMode(m) { V.mode = m; try { localStorage.setItem("cp_cvmode", m); } catch (e) {} vTv(); if (m === "cp") vDraw(); }
+function vMode(m) { V.mode = m; try { localStorage.setItem("cp_cvmode2", m); } catch (e) {} if (window.lwToolMode) lwToolMode(); vTv(); if (m !== "tv") vDraw(); }
 function vTv() {
   const el = document.getElementById("cview"); if (!el) return;
-  if (!V.mode) { try { V.mode = localStorage.getItem("cp_cvmode") || "cp"; } catch (e) { V.mode = "cp"; } }
+  if (!V.mode) { try { V.mode = localStorage.getItem("cp_cvmode2") || "lw"; } catch (e) { V.mode = "lw"; } }
+  if (V.mode === "lw" && !window.LightweightCharts) V.mode = "cp";            // library failed to load: classic chart
   const tv = V.mode === "tv";
-  el.classList.toggle("tv", tv);
+  el.classList.toggle("tv", tv); el.classList.toggle("lw", V.mode === "lw");
   document.querySelectorAll("#cvmode button").forEach(b => b.classList.toggle("on", b.dataset.m === V.mode));
   const box = document.getElementById("cvtvw");
   if (!tv) { box.innerHTML = ""; V.tvKey = ""; return; }
@@ -239,6 +240,7 @@ function vTimeLabel(ts, full) {
   return `${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 function vDraw() {
+  if (V.mode === "lw" && window.lwDraw) { lwDraw(); return; }
   const cv = document.getElementById("cvc"); if (!cv || !V.open) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight;
   if (!w || !h) return;
@@ -367,8 +369,8 @@ function vQuote() {
 }
 
 /* ---------- zoom / pan / crosshair (mouse + touch) ---------- */
-function vAuto() { V.yr = null; vDraw(); }
-function vFit() { V.yr = null; const sp = vDefaultSpan(); vView(V.K.length - 1 + V_MARGIN - sp, sp); vDraw(); }
+function vAuto() { V.yr = null; V.lwAuto = true; vDraw(); }
+function vFit() { V.yr = null; V.lwAuto = true; const sp = vDefaultSpan(); vView(V.K.length - 1 + V_MARGIN - sp, sp); vDraw(); }
 function vYScale(r0, dy) { const f = Math.exp(dy * 0.005), c = (r0.mn + r0.mx) / 2, h = (r0.mx - r0.mn) / 2 * f; return { mn: c - h, mx: c + h }; }
 function vZoom(factor, anchorFrac) {
   const span = V.i1 - V.i0, ns = Math.max(8, Math.min(V.K.length + 40, Math.round(span * factor)));
@@ -483,6 +485,7 @@ function vTool(t) {
   V.tool = V.tool === t ? null : t; V.dpend = null;
   document.querySelectorAll("#cvdraw button[data-t]").forEach(b => b.classList.toggle("on", b.dataset.t === V.tool));
   if (t !== "ruler") V.ruler = null;
+  if (window.lwToolMode) lwToolMode();
   vMsg(V_HINT[V.tool] ? V_HINT[V.tool][0] : "");
   if (V.tool) setTimeout(() => vMsg(""), 1800);
   vDraw();
@@ -511,7 +514,7 @@ function vRulerDraw(x, X, Y, tsAt) {
 }
 function vToolAt(cx, cy) {
   const v = document.getElementById("cvc")._v; if (!v || cx > v.w - v.AXW || cy > v.bot) return;
-  const L = V.K.length - 1, i = Math.max(0, Math.floor(cx / v.cw) + v.S0), sec = V_TFSEC[V.tf];
+  const L = V.K.length - 1, i = v.I ? v.I(cx) : Math.max(0, Math.floor(cx / v.cw) + v.S0), sec = V_TFSEC[V.tf];
   const pt = [i <= L ? V.K[i][0] : V.K[L][0] + (i - L) * sec, +v.P(cy).toPrecision(8)];
   V.draw = V.draw || [];
   const two = (t, extra) => {

@@ -89,7 +89,7 @@ function indMenu(ev) {
 }
 function indRepaint() {
   if (window.S && S.snap && window.paint) paint();
-  if (window.V && V.open && window.vDraw) vDraw();
+  if (typeof V !== "undefined" && V.open && window.vDraw) vDraw();
 }
 
 /* ---------- in-app alerts: toast + sound + vibration (no external services) ---------- */
@@ -169,7 +169,7 @@ async function addAlert(coin, px) {
     NOTE.toast(`🔔 Alert set · ${coin}`, `@ ${fmt(p)}`, "info", coin);
   } catch (e) { alert("לא נוצרה התראה: " + (e.detail || e.error || "")); }
   if (window.poll) poll();
-  if (window.V && V.open && window.vLoad) vLoad(false, true);
+  if (typeof V !== "undefined" && V.open && window.vLoad) vLoad(false, true);
 }
 async function delAlert(id) { try { await api(`/api/alerts/${id}`, { method: "DELETE" }); } catch (e) {} if (window.poll) poll(); }
 
@@ -189,7 +189,7 @@ async function commitLine(p, k, val) {
     NOTE.toast(`${k.toUpperCase()} moved · ${p.coin || ""}`, `→ ${fmt(val)}`, "info");
   } catch (e) { alert("לא עודכן: " + (e.detail || e.error || "")); }
   if (window.poll) await poll();
-  if (window.V && V.open && window.vLoad) vLoad(false, true);
+  if (typeof V !== "undefined" && V.open && window.vLoad) vLoad(false, true);
 }
 
 Object.assign(window, { IND, indMenu, NOTE, addAlert, delAlert, lineHit, commitLine });

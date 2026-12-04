@@ -371,14 +371,14 @@ def health():
         R.account(1); R.portfolios_summary(); checks["room"] = True
     except Exception:
         checks["room"] = False
-    checks["ui"] = all((STATIC / f).exists() for f in ("index.html", "app.js", "v9.js", "v10.js", "v11.js", "v12.js", "viewer.js", "ind.js", "app.css"))
+    checks["ui"] = all((STATIC / f).exists() for f in ("index.html", "app.js", "v9.js", "v10.js", "v11.js", "v12.js", "viewer.js", "ind.js", "app.css", "lwc.js", "v14.js"))
     ok = all(checks.values())
     guard = []
     try:
         guard = (C.DATA_DIR / "guard.log").read_text().strip().splitlines()[-5:]
     except Exception:
         pass
-    return JSONResponse(dict(ok=ok, checks=checks, version="v12", guard=guard), status_code=200 if ok else 503)
+    return JSONResponse(dict(ok=ok, checks=checks, version="v14", guard=guard), status_code=200 if ok else 503)
 
 
 @app.get("/api/signals")
