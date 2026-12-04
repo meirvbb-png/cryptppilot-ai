@@ -206,8 +206,36 @@ TAGS = {
     "held_loser": "החזקת עסקה מפסידה עד הסטופ/פקיעה",
     "big_risk": "סיכון גבוה מ-4% מהתיק",
     "high_lev": "מינוף 10 ומעלה",
+    "widened_stop": "הרחבת את הסטופ (הגדלת סיכון באמצע עסקה)",
     "followed_plan": "עסקה לפי התוכנית",
 }
+# discipline: what each habit costs out of 100 for that trade (results like a quick stop-out are luck, not discipline)
+PENALTY = {"against_coach": 30, "widened_stop": 25, "big_risk": 25, "ignored_fix": 15, "high_lev": 15,
+           "early_exit": 10, "held_loser": 5, "tight_stop": 5}
+
+
+def trade_score(tags):
+    return max(0, 100 - sum(PENALTY.get(t, 0) for t in tags))
+
+
+def discipline(pf=None):
+    """0-100 score of how well you trade your plan: last 20 of your trades, recent ones count more."""
+    sql = "SELECT * FROM positions WHERE status='closed' AND opened_by IN ('you','you-part')"
+    rows = db.q(sql + (" AND pf=?" if pf else "") + " ORDER BY exit_ts DESC LIMIT 20", (pf,) if pf else ())
+    if not rows:
+        return dict(score=None, grade="—", n=0, trend=[], habits=[])
+    sc, cnt = [], {}
+    for p in rows:
+        j = json.loads(p["journal"]) if p.get("journal") else journal(p)
+        sc.append(trade_score(j["tags"]))
+        for t in j["tags"]:
+            if t in PENALTY:
+                cnt[t] = cnt.get(t, 0) + 1
+    w = [0.93 ** i for i in range(len(sc))]
+    score = round(sum(a * b for a, b in zip(sc, w)) / sum(w))
+    grade = "A" if score >= 85 else "B" if score >= 70 else "C" if score >= 55 else "D" if score >= 40 else "F"
+    habits = sorted([dict(tag=t, text=TAGS[t], n=n, cost=PENALTY[t]) for t, n in cnt.items()], key=lambda h: -h["n"] * h["cost"])
+    return dict(score=score, grade=grade, n=len(sc), trend=list(reversed(sc)), habits=habits)
 
 
 def _hold(sec):
@@ -245,7 +273,9 @@ def journal(p):
         tags.append("big_risk")
     if (p.get("lev") or 0) >= 10:
         tags.append("high_lev")
-    if not tags or (pnl > 0 and not any(t in tags for t in ("against_coach", "big_risk", "high_lev"))):
+    if (p.get("stop_moves") or 0) > 0:
+        tags.append("widened_stop")
+    if not tags or (pnl > 0 and not any(t in tags for t in ("against_coach", "big_risk", "high_lev", "widened_stop"))):
         tags.append("followed_plan")
     word = {"tp": "יעד", "sl": "סטופ", "manual": "סגירה ידנית", "agent": "סגירה ידנית", "expiry": "פקיעה",
             "partial": "סגירה חלקית"}.get(reason, reason)
@@ -305,7 +335,7 @@ def insights():
         tips.append(f"לונגים: {lp:+.2f}$ ב-{len(longs)} עסקאות · שורטים: {sp:+.2f}$ ב-{len(shorts)}")
     for a in pats:
         a["pnl"] = round(a["pnl"], 2)
-    return dict(notes=notes[:60], patterns=pats, tips=tips, n=len(notes))
+    return dict(notes=notes[:60], patterns=pats, tips=tips, n=len(notes), discipline=discipline())
 
 
 def journal_llm(ins):

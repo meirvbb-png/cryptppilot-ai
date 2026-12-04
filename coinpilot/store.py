@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS alerts(
 """)
     for col in ("margin REAL", "lev REAL", "review TEXT", "review_ts REAL", "review_verdict TEXT", "trail REAL",
                 "journal TEXT", "order_type TEXT", "orig_qty REAL", "coach_at_open TEXT", "placed_ts REAL",
-                "pf INTEGER DEFAULT 1", "votes TEXT"):              # added later: user-chosen size / leverage
+                "pf INTEGER DEFAULT 1", "votes TEXT", "stop_moves INTEGER DEFAULT 0"):              # added later: user-chosen size / leverage
         try:
             _con.execute("ALTER TABLE positions ADD COLUMN " + col)
         except sqlite3.OperationalError:

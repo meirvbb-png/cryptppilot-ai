@@ -57,7 +57,7 @@ def _authed(request):
 @app.middleware("http")
 async def auth(request: Request, call_next):
     p = request.url.path
-    if p.startswith("/api") and p not in ("/api/login", "/api/ping") and not _authed(request):
+    if p.startswith("/api") and p not in ("/api/login", "/api/ping", "/api/health") and not _authed(request):
         return JSONResponse({"error": "access code required"}, status_code=401)
     return await call_next(request)
 
@@ -343,3 +343,58 @@ async def portfolios():
 @app.post("/api/portfolios/{pf}/agents")
 def pf_agents(pf: int, on: int = 1):
     R.set_pf_agents(pf, bool(on)); return dict(ok=True)
+
+
+# ---------------- v10 ----------------------------------------------------------------
+@app.get("/api/health")
+def health():
+    """Deep health check for deploys: the database answers, the portfolio maths runs, the UI files exist.
+    Returns 503 when anything is broken, so a bad release is caught before anyone opens the app."""
+    checks = {}
+    try:
+        db.q("SELECT 1"); checks["db"] = True
+    except Exception:
+        checks["db"] = False
+    try:
+        R.account(1); R.portfolios_summary(); checks["room"] = True
+    except Exception:
+        checks["room"] = False
+    checks["ui"] = all((STATIC / f).exists() for f in ("index.html", "app.js", "v9.js", "v10.js", "viewer.js", "ind.js", "app.css"))
+    ok = all(checks.values())
+    guard = []
+    try:
+        guard = (C.DATA_DIR / "guard.log").read_text().strip().splitlines()[-5:]
+    except Exception:
+        pass
+    return JSONResponse(dict(ok=ok, checks=checks, version="v10", guard=guard), status_code=200 if ok else 503)
+
+
+@app.post("/api/analysts/auto")
+async def analysts_auto(on: int = 1):
+    await asyncio.to_thread(R.set_analysts_auto, bool(on))
+    return await asyncio.to_thread(R.analysts_board, None)
+
+
+@app.get("/api/discipline")
+async def discipline(pf: int = 0):
+    return await asyncio.to_thread(RV.discipline, pf or None)
+
+
+@app.get("/api/compare")
+async def compare(coins: str, tf: str = "1h", bars: int = 168):
+    """Several coins on one axis: % change from the first candle of the window."""
+    out = []
+    names = [X.norm(c) for c in coins.split(",") if c.strip()][:10]
+
+    def one(c):
+        rows, _ = X.chart_history(c, tf, 0, bars)
+        if not rows:
+            return None
+        b = rows[0][4]
+        return dict(coin=c, pts=[[r[0], round(100 * (r[4] / b - 1), 3)] for r in rows], last=rows[-1][4],
+                    chg=round(100 * (rows[-1][4] / b - 1), 2))
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        out = [r for r in await asyncio.to_thread(lambda: list(ex.map(one, names))) if r]
+    out.sort(key=lambda r: -r["chg"])
+    return dict(tf=tf, bars=bars, series=out)

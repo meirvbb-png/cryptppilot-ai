@@ -64,7 +64,8 @@ function skeleton() {
         <button class="b" onclick="indMenu(event)">ƒx<span class="opt"> Indicators</span></button><span class="sep opt"></span>
         <button class="b" onclick="addAlert(S.pin || (chooseSix(S.snap)[0] || {}).coin)">⏰<span class="opt"> Alert</span></button>
         <button class="b sndbtn" title="Sound alerts on/off" onclick="NOTE.toggle()">${NOTE.sound ? "🔊" : "🔇"}</button>
-        <button class="b" title="Position size calculator" onclick="calcOpen()">🧮<span class="opt"> Size</span></button><span class="sp"></span>
+        <button class="b" title="Position size calculator" onclick="calcOpen()">🧮<span class="opt"> Size</span></button>
+        <button class="b" title="Compare coins on one chart" onclick="cmpOpen()">⇄<span class="opt"> Compare</span></button><span class="sp"></span>
         <span class="otype" title="Market = now · Limit = waits for your price · Trail = the stop follows the price">
           <select id="otype"><option value="market">Market</option><option value="limit">Limit</option></select>
           <label><input type="checkbox" id="trail"> Trail</label></span>
@@ -346,8 +347,8 @@ function paintStrip() {
     <span>Win rate<b class="num">${a.win != null ? a.win + "%" : "—"}</b></span>
     <span>Fees<b class="num">${usd(t.fees || 0)}</b></span>`;
 }
-const TABS = [["mine", "My Trades"], ["pos", "Positions"], ["ord", "Orders"], ["hist", "Order History"], ["day", "Summary"], ["perf", "Performance"], ["jr", "Trading Journal"], ["bal", "Balance History"], ["ana", "Analysts"], ["rp", "Replay"], ["log", "Activity"]];
-const SCREENS = { trade: ["📈", "Trade", []], trades: ["💼", "Trades", ["mine", "pos", "ord", "hist"]], account: ["💰", "Account", ["day", "perf", "jr", "bal"]], agents: ["🤖", "Agents", ["ana", "rp", "log"]] };
+const TABS = [["mine", "My Trades"], ["pos", "Positions"], ["ord", "Orders"], ["hist", "Order History"], ["day", "Summary"], ["perf", "Performance"], ["jr", "Trading Journal"], ["bal", "Balance History"], ["ana", "Analysts"], ["rp", "Replay"], ["pr", "Practice"], ["log", "Activity"]];
+const SCREENS = { trade: ["📈", "Trade", []], trades: ["💼", "Trades", ["mine", "pos", "ord", "hist", "pr"]], account: ["💰", "Account", ["day", "perf", "jr", "bal"]], agents: ["🤖", "Agents", ["ana", "rp", "log"]] };
 function screenTabs() { const sc = SCREENS[S.screen]; return sc && sc[2].length ? TABS.filter(t => sc[2].includes(t[0])) : TABS; }
 function agPill(ag) { return `<span class="agp ${ag}" style="background:${COL[ag] || "#787b86"}">${esc(ag)}</span>`; }
 function coinIc(c) { return `<span class="ic" style="background:${COINCOL[c] || "#787b86"}">${esc(c.slice(0, 1))}</span>`; }
@@ -405,6 +406,8 @@ function paintBottom() {
     h = analystsView();
   } else if (S.bp === "rp") {
     h = replayView();
+  } else if (S.bp === "pr") {
+    h = practiceView();
   } else if (S.bp === "perf") {
     h = perfView();
   } else if (S.bp === "jr") {
@@ -421,6 +424,7 @@ function paintBottom() {
   if (S.bp === "bal") drawBalance();
   if (S.bp === "perf") drawPerf();
   if (S.bp === "rp") drawReplay();
+  if (S.bp === "pr") drawPractice();
 }
 function drawBalance() {
   const cv = $("#balcv"); if (!cv) return;
@@ -838,6 +842,7 @@ function journalView() {
   if (!j) return `<div class="emptyrow">Loading journal…</div>`;
   if (!j.n) return `<div class="emptyrow" dir="rtl">היומן ריק. אחרי שתסגור עסקה שלך, יופיע כאן סיכום אוטומטי: תוצאה, כמה R, כמה זמן החזקת, האם הקשבת למאמן — ותובנות על טעויות שחוזרות.</div>`;
   let h = `<div class="jr" dir="rtl"><div class="jh"><b>📓 יומן מסחר חכם</b> · ${j.n} עסקאות שלך<span class="sp"></span><button class="ap2" onclick="loadJr(true)">🤖 סיכום מהמאמן</button></div>`;
+  h += disciplineBox(j.discipline);
   if (S.jrAi) h += `<div class="ai">${esc(S.jrAi).replace(/\n/g, "<br>")}</div>`;
   if (j.tips.length) h += `<div class="tips"><b>תובנות</b><ul>${j.tips.map(t => `<li>${esc(t)}</li>`).join("")}</ul></div>`;
   const pats = j.patterns.filter(p => p.tag !== "followed_plan");

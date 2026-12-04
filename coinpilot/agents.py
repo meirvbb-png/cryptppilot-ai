@@ -258,7 +258,7 @@ def regime():
 
 
 # ---------------- the judge -------------------------------------------------
-def analyze(symbol, style=DEFAULT_STYLE, off=None):
+def analyze(symbol, style=DEFAULT_STYLE, off=None, weights=None):
     st = STYLES.get(style, STYLES[DEFAULT_STYLE])
     frames = _frames(symbol, st["tfs"])
     if not frames:
@@ -277,8 +277,11 @@ def analyze(symbol, style=DEFAULT_STYLE, off=None):
         a["off"] = a["name"] in off
     a_skep = agent_skeptic(frames, ctx, core)
     agents = every + [a_skep]
-    score = sum(o["bias"] * o["conf"] for o in core)
-    wsum = sum(o["conf"] for o in core) or 1
+    W = weights or {}                                          # analysts that have been right more often count more
+    for a in every:
+        a["w"] = round(W.get(a["name"], 1.0), 2)
+    score = sum(o["bias"] * o["conf"] * o["w"] for o in core)
+    wsum = sum(o["conf"] * o["w"] for o in core) or 1
     direction = int(np.sign(score))
     strength = abs(score) / wsum
     agree = sum(1 for o in core if o["bias"] == direction and direction)

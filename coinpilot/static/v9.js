@@ -80,6 +80,7 @@ function dailyCard(d) {
       <span><small>You</small><b class="${d.you.pnl >= 0 ? "up" : "dn"}">${d.you.n} · ${sgn(d.you.pnl)}</b></span>
       <span><small>Agents</small><b class="${d.agents.pnl >= 0 ? "up" : "dn"}">${d.agents.n} · ${sgn(d.agents.pnl)}</b></span>
       <span><small>Equity now</small><b>${usd(d.equity)}</b></span></div>
+    ${d.discipline && d.discipline.score != null ? `<div class="dbw"><small>Discipline</small><b class="dsc g${d.discipline.grade}">${d.discipline.score}/100 · ${d.discipline.grade}</b>${d.discipline.yesterday != null ? ` <span class="mut">yesterday ${d.discipline.yesterday}</span>` : ""}</div>` : ""}
     ${tr(d.best, "Best")}${d.worst && d.n > 1 ? tr(d.worst, "Worst") : ""}
     <div class="dtips" dir="rtl"><b>🧠 המאמן ממליץ</b><ul>${d.tips.map(t => `<li>${esc(t)}</li>`).join("")}</ul></div></div>`;
 }
@@ -176,14 +177,21 @@ function analystsView() {
   if (!a) return `<div class="emptyrow">Loading leaderboard…</div>`;
   const rows = a.board;
   let h = `<div class="emptyrow" style="padding:7px 10px"><b>🏆 Analysts leaderboard</b> · scored on ${a.trades} closed agent trades · "right" = voted with a winner or against a loser.
-    Switch off an analyst and it stops voting on new trades.</div>`;
-  h += `<table class="rt ana"><tr><th>#</th><th>Analyst</th><th>Accuracy</th><th>Votes</th><th>Won when it agreed</th><th>P&amp;L if you followed it</th><th>Votes on trades</th></tr>` +
+    Switch off an analyst and it stops voting on new trades.</div>
+    <div class="emptyrow autow" style="padding:7px 10px"><button class="xx tgl ${a.auto ? "on" : ""}" onclick="anaAuto(${a.auto ? 0 : 1})">${a.auto ? "● Auto-weight ON" : "○ Auto-weight OFF"}</button>
+      <span class="mut">${a.auto ? `Analysts who are right more often get a bigger vote (0.4×–1.6×), after ${a.min_votes} scored votes each.` : "Every analyst votes with the same weight."}</span></div>`;
+  h += `<table class="rt ana"><tr><th>#</th><th>Analyst</th><th>Accuracy</th><th>Votes</th><th>Won when it agreed</th><th>P&amp;L if you followed it</th><th>Vote weight</th><th>Votes on trades</th></tr>` +
     rows.map((r, i) => `<tr class="${r.off ? "offr" : ""}"><td data-l="" class="sy"><b>${r.acc == null ? "·" : ["🥇", "🥈", "🥉"][i] || i + 1}</b> <b>${esc(r.name)}</b></td>
       <td data-l="Accuracy" class="num pl ${r.acc == null ? "" : r.acc >= 50 ? "up" : "dn"}">${r.acc == null ? "no data yet" : r.acc + "%"} ${r.acc != null ? `<span class="accbar"><i style="width:${r.acc}%"></i></span>` : ""}</td>
       <td data-l="Votes" class="num">${r.votes}</td><td data-l="Won when agreed" class="num">${r.with_n ? Math.round(100 * r.with_win / r.with_n) + "% of " + r.with_n : "—"}</td>
       <td data-l="If followed" class="num ${r.pnl >= 0 ? "up" : "dn"}">${r.votes ? sgn(r.pnl) : "—"}</td>
+      <td data-l="Vote weight" class="num"><b class="${r.w > 1 ? "up" : r.w < 1 ? "dn" : ""}">×${(r.w || 1).toFixed(2)}</b>${r.votes < a.min_votes ? ` <span class="mut">(${r.votes}/${a.min_votes})</span>` : ""}</td>
       <td class="cx"><button class="xx tgl ${r.off ? "" : "on"}" onclick="anaToggle('${esc(r.name)}',${r.off ? 1 : 0})">${r.off ? "○ off" : "● voting"}</button></td></tr>`).join("") + `</table>`;
   return h;
+}
+async function anaAuto(on) {
+  try { S.ana = await api(`/api/analysts/auto?on=${on}`, { method: "POST" }); S.ana.t = Date.now(); } catch (e) {}
+  paintBottom();
 }
 async function anaToggle(name, on) {
   try { S.ana = await api(`/api/analysts/toggle?name=${encodeURIComponent(name)}&on=${on}`, { method: "POST" }); S.ana.t = Date.now(); }
@@ -244,4 +252,4 @@ function drawReplay() {
 }
 
 Object.assign(window, { modal, modalClose, setTheme, setScreen, setPf, pfAgents, wlOpen, wlMove, wlDel, wlAdd, wlReset, wlSave,
-  calcOpen, calcRun, calcUse, calcTrade, anaToggle, replayRun, loadDaily });
+  calcOpen, calcRun, calcUse, calcTrade, anaToggle, anaAuto, replayRun, loadDaily });

@@ -1,0 +1,5 @@
+[Unit]
+Description=CoinPilot release guard
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/local/bin/cp-guard.sh

@@ -386,6 +386,8 @@ def adjust(pid, sl=None, tp=None):
     if tp is not None and not (side > 0 and tp > px or side < 0 and tp < px):
         return "היעד חייב להיות " + ("מעל" if side > 0 else "מתחת") + " למחיר הנוכחי"
     if sl is not None:
+        if p.get("opened_by") == "you" and abs(sl - p["entry"]) > abs(p["sl"] - p["entry"]) * 1.001:
+            db.x("UPDATE positions SET stop_moves=COALESCE(stop_moves,0)+1 WHERE id=?", (pid,))   # widened the risk
         db.x("UPDATE positions SET sl=?, be=? WHERE id=?", (sl, int(abs(sl - p["entry"]) < 1e-12), pid))
         if p.get("trail"):
             db.x("UPDATE positions SET trail=? WHERE id=?", (abs(px - sl), pid))
@@ -401,7 +403,7 @@ def _verdict(coin, style):
     if hit and time.time() - hit[0] < 30:
         return hit[1]
     try:
-        v = AG.analyze(coin, style, off=analysts_off())
+        v = AG.analyze(coin, style, off=analysts_off(), weights=analyst_weights())
     except Exception as e:
         v = dict(error=str(e))
     _verdicts[(coin, style)] = (time.time(), v)
@@ -649,7 +651,7 @@ def set_pf_agents(pf, on):
 
 
 # ---------------- analysts leaderboard ----------------------------------------
-def analysts_board(pf=None):
+def analysts_board(pf=None, weights=True):
     """Who was right? For every closed agent trade we stored each analyst's vote at entry.
     An analyst is 'right' when it voted with the trade and the trade won, or against it and the trade lost."""
     sql = "SELECT side, pnl, votes FROM positions WHERE status='closed' AND votes IS NOT NULL"
@@ -679,7 +681,33 @@ def analysts_board(pf=None):
         a["pnl"] = round(a["pnl"], 2); a["off"] = a["name"] in off
         out.append(a)
     out.sort(key=lambda a: (a["acc"] is None, -(a["acc"] or 0)))
-    return dict(board=out, trades=len(rows), off=off)
+    if weights:
+        W = analyst_weights()
+        for a in out:
+            a["w"] = W.get(a["name"], 1.0)
+    return dict(board=out, trades=len(rows), off=off, auto=db.get("analysts_auto", True), min_votes=MIN_VOTES)
+
+
+_W = {"t": 0, "w": {}}
+MIN_VOTES = 8          # an analyst needs this many scored votes before its weight moves away from 1.0
+
+
+def analyst_weights(force=False):
+    """Automatic weights from the leaderboard: accuracy 50% -> 1.0, 75% -> 1.5, 30% -> 0.6 (clamped 0.4-1.6).
+    Too few votes = neutral 1.0. Switched off with the 'auto' toggle = all 1.0."""
+    if not force and time.time() - _W["t"] < 120:
+        return _W["w"]
+    w = {}
+    if db.get("analysts_auto", True):
+        for a in analysts_board(None, weights=False)["board"]:
+            if a["votes"] >= MIN_VOTES and a["acc"] is not None:
+                w[a["name"]] = round(max(0.4, min(1.6, 1 + (a["acc"] - 50) / 50)), 2)
+    _W.update(t=time.time(), w=w)
+    return w
+
+
+def set_analysts_auto(on):
+    db.put("analysts_auto", bool(on)); _verdicts.clear(); analyst_weights(force=True)
 
 
 def toggle_analyst(name, on):
@@ -735,9 +763,13 @@ def daily(pf=1, day=None):
         tips.append("לא נסגרו עסקאות אתמול")
     if acc["open"]:
         tips.append(f"יש {acc['open']} עסקאות פתוחות עכשיו ({'+' if acc['upnl'] >= 0 else ''}{acc['upnl']:.2f}$ לא ממומש)")
+    from . import review as RV
+    disc = RV.discipline(pf)
+    yd = [RV.trade_score(json.loads(r["journal"])["tags"]) for r in you if r.get("journal")]
     pick = lambda r: dict(coin=r["coin"], side=r["side"], pnl=round(r["pnl"] or 0, 2), agent=r.get("opened_by") or "entry") if r else None
     return dict(day=a.strftime("%Y-%m-%d"), pf=pf, pnl=g["pnl"], n=g["n"], win=g["win"], opened=opened,
                 you=dict(n=len(you), pnl=round(sum(r["pnl"] or 0 for r in you), 2)),
                 agents=dict(n=len(ag), pnl=round(sum(r["pnl"] or 0 for r in ag), 2)),
                 best=pick(best), worst=pick(worst), equity=acc["equity"],
+                discipline=dict(score=disc["score"], grade=disc["grade"], yesterday=round(sum(yd) / len(yd)) if yd else None),
                 change_pct=round(100 * g["pnl"] / eq_before, 2) if eq_before else 0, tips=tips)
