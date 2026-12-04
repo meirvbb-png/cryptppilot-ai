@@ -16,4 +16,4 @@ coinpilot_data/
 
 # playwright + local screenshots
 .playwright-mcp/
-cp-current-ui.png
+cp-*.png

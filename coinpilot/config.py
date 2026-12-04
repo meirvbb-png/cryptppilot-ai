@@ -16,7 +16,7 @@ FUNDING_8H = 0.0001
 
 # the live room's watchlist (the grid of charts). Majors + the memecoins the user follows.
 WATCHLIST = [s.strip().upper() for s in os.environ.get(
-    "CP_WATCHLIST", "BTC,ETH,SOL,BNB,XRP,DOGE,PEPE,ADA").split(",") if s.strip()]
+    "CP_WATCHLIST", "BTC,ETH,SOL,XRP,DOGE,PEPE").split(",") if s.strip()]
 
 DEFAULT_STYLE = os.environ.get("CP_STYLE", "day")
 

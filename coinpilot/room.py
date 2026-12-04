@@ -2,7 +2,7 @@
 Entry opens demo trades on the analyst consensus, Risk trails stops to break-even, Exit closes on target or a
 stalled move, Scalper/Hedge/News colour the tape. Every move is written to the action feed — the honest, data-backed
 version of the reference video. No real broker: these are demo trades on live prices."""
-import time
+import os, time
 import numpy as np
 from . import agents as AG, config as C, data as X, store as db, news_llm as NEWS
 
@@ -181,8 +181,9 @@ def _spark(coin, style):
     df = X.candles(coin, tf, 80)
     if df is None:
         return []
-    return [[int(i.value // 1_000_000_000), float(o), float(h), float(l), float(c)]
-            for i, o, h, l, c in zip(df.index[-60:], df.open[-60:], df.high[-60:], df.low[-60:], df.close[-60:])]
+    vol = df["volume"] if "volume" in df else df.close * 0
+    return [[int(i.value // 1_000_000_000), float(o), float(h), float(l), float(c), float(vv or 0)]
+            for i, o, h, l, c, vv in zip(df.index[-60:], df.open[-60:], df.high[-60:], df.low[-60:], df.close[-60:], vol[-60:])]
 
 
 def _coin_card(coin, style):
@@ -209,27 +210,27 @@ def _agent_statuses(cards, fg):
     def st(key):
         if key == "entry":
             if best and best.get("action") == "trade":
-                return dict(status=f"{'לונג' if best['side']>0 else 'שורט'} · {best['coin']}", live=True)
-            return dict(status="סורק כניסות", live=False)
+                return dict(status=f"{'לונג' if best['side']>0 else 'שורט'} · {best['coin']}", en=f"{'BUY' if best['side']>0 else 'SELL'} · {best['coin']}", live=True)
+            return dict(status="סורק כניסות", en="scanning entries", live=False)
         if key == "scalper":
             hot = [c for c in cards if (c.get("strength") or 0) >= 40 and c.get("action") == "trade"]
-            return dict(status=f"עוקב {len(hot)} מומנטום" if hot else "ממתין לפריצה", live=bool(hot))
+            return dict(status=f"עוקב {len(hot)} מומנטום" if hot else "ממתין לפריצה", en=(f"stacking {hot[0]['coin']}" if hot else "waiting for breakout"), live=bool(hot))
         if key == "hedge":
-            return dict(status=("חשיפה מאוזנת" if abs(net) <= 1 else f"נטו {'לונג' if net>0 else 'שורט'} ×{abs(net)}"), live=abs(net) > 1)
+            return dict(status=("חשיפה מאוזנת" if abs(net) <= 1 else f"נטו {'לונג' if net>0 else 'שורט'} ×{abs(net)}"), en=("book balanced" if abs(net) <= 1 else f"net {'long' if net>0 else 'short'} x{abs(net)} · hedging"), live=abs(net) > 1)
         if key == "risk":
             armed = len(opn)
             be = sum(1 for p in opn if p["be"])
-            return dict(status=f"{armed} סטופים דרוכים" + (f" · {be} בכניסה" if be else ""), live=armed > 0)
+            return dict(status=f"{armed} סטופים דרוכים" + (f" · {be} בכניסה" if be else ""), en=(f"{armed} stops armed" + (f" · {be} at entry" if be else "")) if armed else "no stops armed", live=armed > 0)
         if key == "exit":
-            return dict(status=(f"מחזיק {winner['coin']} +{winner['position']['best_r']}R" if winner else "אין פוזיציות פתוחות"), live=bool(winner))
+            return dict(status=(f"מחזיק {winner['coin']} +{winner['position']['best_r']}R" if winner else "אין פוזיציות פתוחות"), en=(f"holding {winner['coin']} +{winner['position']['best_r']}R" if winner else "no open positions"), live=bool(winner))
         if key == "news":
             v = (fg or {}).get("value")
             llm = NEWS.sentiment(dict(fng=v, moves=[(c["coin"], c.get("chg24")) for c in cards]))
             if llm and llm.get("say"):
                 arrow = "▲" if llm.get("bias", 0) > 0 else "▼" if llm.get("bias", 0) < 0 else "•"
-                return dict(status=f"{arrow} {llm['say'][:42]}", live=True)
+                return dict(status=f"{arrow} {llm['say'][:42]}", en=("tape bullish" if llm.get("bias", 0) > 0 else "tape bearish" if llm.get("bias", 0) < 0 else "tape quiet") + " · AI", say=llm["say"], live=True)
             mood = "פחד" if v is not None and v < 45 else "חמדנות" if v is not None and v > 55 else "מאוזן"
-            return dict(status=(f"פחד/חמדנות {v} · {mood}" if v is not None else "סורק חדשות"), live=v is not None)
+            return dict(status=(f"פחד/חמדנות {v} · {mood}" if v is not None else "סורק חדשות"), en=(f"fear&greed {v} · tape " + ("fearful" if v < 45 else "greedy" if v > 55 else "quiet") if v is not None else "scanning news"), live=v is not None)
         return dict(status="", live=False)
     out = []
     for r in ROLES:
@@ -245,7 +246,34 @@ def snapshot(style=None):
     return dict(running=db.get("running", False), style=style, watchlist=C.WATCHLIST,
                 account=account(), fng=fg, agents=_agent_statuses(cards, fg), coins=cards,
                 actions=[dict(id=a["id"], ts=a["ts"], agent=a["agent"], verb=a["verb"], coin=a["coin"],
-                              detail=a["detail"], tag=a["tag"]) for a in acts])
+                              detail=a["detail"], tag=a["tag"]) for a in acts],
+                positions=_positions(), history=_history(), totals=_totals(),
+                llm=(os.environ.get("CP_LLM_MODEL", "gpt-4o-mini") if NEWS.enabled() else None))
+
+
+def _positions():
+    out = []
+    for p in db.q("SELECT * FROM positions WHERE status='open' ORDER BY id"):
+        last = p["last_px"] or p["entry"]
+        out.append(dict(id=p["id"], coin=p["coin"], symbol=p["symbol"], side=p["side"], qty=p["qty"],
+                        notional=round(p["notional"], 2), entry=p["entry"], tp=p["tp"], sl=p["sl"], be=p["be"],
+                        last=last, upnl=round(p["side"] * p["qty"] * (last - p["entry"]), 2),
+                        fees=round(p["fees"] or 0, 4), agent=p["opened_by"] or "entry", ts=p["ts"]))
+    return out
+
+
+def _history(n=30):
+    return [dict(id=p["id"], coin=p["coin"], side=p["side"], qty=p["qty"], entry=p["entry"], exit=p["exit_px"],
+                 pnl=round(p["pnl"] or 0, 2), fees=round(p["fees"] or 0, 4), reason=p["exit_reason"],
+                 ts=p["ts"], exit_ts=p["exit_ts"], agent=p["opened_by"] or "entry")
+            for p in db.q("SELECT * FROM positions WHERE status!='open' ORDER BY exit_ts DESC LIMIT ?", (n,))]
+
+
+def _totals():
+    r = db.q("SELECT COUNT(*) n, COALESCE(SUM(pnl),0) pnl, COALESCE(SUM(fees),0) fees FROM positions WHERE status!='open'")[0]
+    o = db.q("SELECT COUNT(*) n, COALESCE(SUM(fees),0) fees FROM positions WHERE status='open'")[0]
+    return dict(trades=(r["n"] or 0) + (o["n"] or 0), realized=round(r["pnl"] or 0, 2),
+                fees=round((r["fees"] or 0) + (o["fees"] or 0), 2))
 
 
 def set_running(on):

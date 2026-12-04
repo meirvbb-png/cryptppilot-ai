@@ -1,7 +1,13 @@
 "use strict";
-const $ = s => document.querySelector(s);
+/* CoinPilot — "Swarm 6": a TradingView-style 6-chart desk driven by six agent cursors,
+   with a Gemini-style agent sidebar. Pure DOM + canvas, no libraries. */
+const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
-const S = { tab: "room", style: "day", snap: null, az: null, azCoin: "", azStyle: "day", busy: {} };
+const S = { snap: null, style: "day", bp: "pos", busy: {}, upHist: {}, eqHist: [], seen: 0, cur: {}, reply: null, sel: null };
+const AG = ["entry", "scalper", "hedge", "risk", "exit", "news"];
+const COL = { entry: "#22ab94", scalper: "#d500f9", hedge: "#7c4dff", risk: "#ff6d00", exit: "#00c853", news: "#ffd600" };
+const STYLES = [["scalp", "scalp"], ["day", "day"], ["swing", "swing"]];
+const COINCOL = { BTC: "#f7931a", ETH: "#627eea", SOL: "#9945ff", XRP: "#23292f", DOGE: "#c2a633", PEPE: "#4c9a2a", BNB: "#f3ba2f", ADA: "#0033ad" };
 
 async function api(path, opt) {
   const r = await fetch(path, Object.assign({ headers: { "content-type": "application/json" } }, opt));
@@ -12,229 +18,469 @@ const esc = s => (s == null ? "" : String(s).replace(/[&<>"]/g, c => ({ "&": "&a
 function fmt(n) {
   if (n == null || isNaN(n)) return "—";
   const a = Math.abs(n);
-  const d = a >= 1000 ? 2 : a >= 1 ? 3 : a >= 0.01 ? 5 : a >= 0.0001 ? 7 : 9;
-  return Number(n).toLocaleString("en-US", { maximumFractionDigits: d });
+  const d = a >= 1000 ? 2 : a >= 1 ? 4 : a >= 0.01 ? 5 : a >= 0.0001 ? 7 : 10;
+  return Number(n).toLocaleString("en-US", { minimumFractionDigits: a >= 1000 ? 2 : 0, maximumFractionDigits: d });
 }
-const usd = n => (n == null ? "—" : (n < 0 ? "-$" : "$") + fmt(Math.abs(n)));
-const STYLES = [["scalp", "⚡ סקאלפ"], ["day", "📅 יומי"], ["swing", "🌊 סווינג"]];
-const AGCOLOR = { entry: "#3b82f6", scalper: "#a855f7", hedge: "#06b6d4", risk: "#f59e0b", exit: "#22c55e", news: "#eab308" };
-const AGHE = { entry: "כניסה", scalper: "סקאלפר", hedge: "גידור", risk: "סיכון", exit: "יציאה", news: "חדשות" };
+const usd = n => (n == null ? "—" : (n < 0 ? "-$" : "$") + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const sgn = n => (n > 0 ? "+" : "") + usd(n);
+const pair = c => c + "USDT";
 
-/* ---------- candlestick canvas (stores price→y scale for the floating pins) ---------- */
-function drawChart(cv, c) {
-  const candles = c.candles, v = c.action === "trade" ? c : null, pos = c.position;
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const w = cv.clientWidth, h = cv.clientHeight;
-  cv.width = w * dpr; cv.height = h * dpr;
-  const x = cv.getContext("2d"); x.scale(dpr, dpr); x.clearRect(0, 0, w, h);
-  if (!candles || candles.length < 2) { x.fillStyle = "#5a6782"; x.font = "12px sans-serif"; x.fillText("טוען…", 10, h / 2); return; }
-  const hi = candles.map(k => k[2]), lo = candles.map(k => k[3]);
-  let mn = Math.min(...lo), mx = Math.max(...hi);
-  [v && v.entry, v && v.sl, v && v.tp, pos && pos.entry, pos && pos.sl, pos && pos.tp].forEach(p => { if (p) { mn = Math.min(mn, p); mx = Math.max(mx, p); } });
-  const pad = (mx - mn) * 0.1 || mx * 0.01; mn -= pad; mx += pad;
-  const Y = p => h - 5 - (p - mn) / (mx - mn || 1) * (h - 10);
-  cv._scale = { Y, h, w };
-  const n = candles.length, step = (w - 8) / n, bw = Math.max(1.5, step * 0.62);
-  let k = 2 / 21, e = candles[0][4]; const ema = candles.map(z => (e = z[4] * k + e * (1 - k)));
-  x.strokeStyle = "#f59e0b80"; x.lineWidth = 1; x.beginPath();
-  ema.forEach((p, i) => { const px = 4 + i * step + step / 2; i ? x.lineTo(px, Y(p)) : x.moveTo(px, Y(p)); }); x.stroke();
-  candles.forEach((z, i) => {
-    const px = 4 + i * step + step / 2, up = z[4] >= z[1], col = up ? "#26d07c" : "#f2495c";
-    x.strokeStyle = col; x.fillStyle = col; x.lineWidth = 1;
-    x.beginPath(); x.moveTo(px, Y(z[2])); x.lineTo(px, Y(z[3])); x.stroke();
-    const yo = Y(z[1]), yc = Y(z[4]);
-    x.fillRect(px - bw / 2, Math.min(yo, yc), bw, Math.max(1, Math.abs(yc - yo)));
-  });
-  const lv = pos || v;
-  const line = (p, col, dash) => { if (!p) return; x.strokeStyle = col; x.setLineDash(dash); x.lineWidth = 1; x.beginPath(); x.moveTo(0, Y(p)); x.lineTo(w, Y(p)); x.stroke(); x.setLineDash([]); };
-  if (lv) { line(lv.entry, "#93c5fd", [4, 3]); line(lv.sl, "#f2495c", [2, 3]); line(lv.tp, "#26d07c", [2, 3]); }
-}
-
-/* floating agent "cursor" pills pinned on the chart at their price level */
-function placePins(cv, c) {
-  const box = cv.parentElement.querySelector(".pins"); if (!box || !cv._scale) return;
-  const { Y, h } = cv._scale; const pins = [];
-  const add = (p, cls, label, side) => { if (p == null) return; const y = Math.max(8, Math.min(h - 10, Y(p))); pins.push(`<span class="pin ${cls}" style="top:${y}px;${side}">${label}</span>`); };
-  const t = c.action === "trade", pos = c.position;
-  if (pos) {
-    add(pos.tp, "t", "🎁 יעד", "inset-inline-start:4px");
-    add(pos.sl, "s", "📏 סטופ" + (pos.be ? "·כניסה" : ""), "inset-inline-start:4px");
-    add(pos.entry, "e", (pos.side > 0 ? "🎯 לונג" : "🎯 שורט"), "inset-inline-end:4px");
-  } else if (t) {
-    add(c.tp, "t", "🎁 TP", "inset-inline-start:4px");
-    add(c.sl, "s", "📏 SL", "inset-inline-start:4px");
-    add(c.entry, "e", (c.side > 0 ? "🎯 כניסה▲" : "🎯 כניסה▼"), "inset-inline-end:4px");
+/* ---------- action log → the video's English click-language ---------- */
+const REASON = [["לקח רווח", "take profit"], ["המומנטום נעצר", "momentum stalled"], ["נעצר", "stop"], ["פג תוקף", "expired"], ["נסגר ידנית", "manual"]];
+function actText(a) {
+  const c = a.coin || "";
+  if (a.verb === "לחץ BUY" || a.verb === "לחץ SELL") {
+    const side = a.verb.endsWith("BUY") ? "BUY" : "SELL";
+    return (a.agent === "scalper" ? "Added " : "Clicked ") + side + " · " + c;
   }
-  box.innerHTML = pins.join("");
+  if (a.verb === "סגר") {
+    const r = REASON.find(([h]) => (a.detail || "").startsWith(h));
+    return "Closed " + c + " · " + (r ? r[1] : "exit");
+  }
+  if (a.verb === "גרר סטופ לכניסה") return "Dragged stop to entry · " + c;
+  if (a.verb === "התחיל") return "Started desk · 6 agents";
+  if (a.verb === "עצר") return "Paused desk";
+  return (a.verb || "") + (c ? " · " + c : "");
 }
 
-/* ---------- views ---------- */
-function topbar() {
-  const s = S.snap, acc = s && s.account, running = s && s.running;
-  const eqUp = acc && acc.equity >= acc.start;
-  return `<div class="top">
-    <div class="logo">🛰️ <b>CoinPilot</b> <span class="run ${running ? "on" : ""}">${running ? "● RUNNING · 6 סוכנים" : "○ בהשהיה"}</span></div>
-    <div class="eq"><div class="tiny muted">הון דמו</div><div class="v num ${eqUp ? "up" : "down"}">${acc ? usd(acc.equity) : "—"}</div></div>
-    <button class="btn ${running ? "stop" : "go"}" onclick="toggleRoom()">${running ? "■ עצור" : "▶ הפעל"}</button>
+/* ---------- static skeleton (built once) ---------- */
+function skeleton() {
+  app.innerHTML = `
+  <div class="chrome">
+    <div class="ctab"><span class="fav">17</span><span class="tt" id="ttl">CoinPilot — Swarm 6</span>
+      <span class="runpill" id="runpill"><i></i><span>RUNNING · 6 cursors</span></span><span class="x">✕</span></div>
+    <span class="cplus">+</span>
   </div>
-  <div class="tabs">
-    ${["room,🧠 חדר", "analyze,🔎 מנתח", "port,💼 תיק"].map(t => { const [k, l] = t.split(","); return `<button class="${S.tab === k ? "on" : ""}" onclick="setTab('${k}')">${l}</button>`; }).join("")}
+  <div class="main">
+    <section class="tv">
+      <div class="urlbar"><span class="nav">‹ › ⟳</span><div class="omni"><b>coinpilot.ample.run</b>/chart/swarm-6</div></div>
+      <div class="tvtop">
+        <button class="b sym" id="tsym">BTCUSDT</button><span class="sep"></span>
+        <button class="b opt">1m</button><button class="b opt">ƒx Indicators</button><span class="sep opt"></span>
+        <button class="b opt">⏰ Alert</button><button class="b opt" style="color:#2962ff">⟲ Replay</button>
+        <button class="b opt">⏮ ⏸ ⏭</button><span class="sp"></span>
+        <button class="b ag6" onclick="setBp('pos')">6 agents</button>
+        <button class="trade" onclick="setBp('pos')">Trade</button><button class="pub opt">Publish</button>
+      </div>
+      <div class="tvbody">
+        <div class="ltools"><span>✚</span><span>╱</span><span>☰</span><span>⟋</span><span>T</span><span>⌘</span><span>☺</span><span>📏</span><span>🔍</span><span>🔒</span></div>
+        <div class="grid" id="grid" style="position:relative"></div>
+        <div class="rtools"><span>☰</span><span>⏰</span><span>💬</span><span>☷</span><span>◷</span></div>
+      </div>
+      <div class="strip" id="strip"></div>
+      <div class="bp">
+        <div class="bptabs" id="bptabs"></div>
+        <div class="bpbody" id="bpbody"></div>
+      </div>
+    </section>
+    <aside class="gem">
+      <div class="ghd"><span class="lg">✦</span><span class="nm">Gemini</span><span class="neon">✦ 4 Neon ⌄</span><span class="new">NEW</span>
+        <span class="sp"></span><span class="ic">⧉</span><span class="ic">⟲</span><span class="ic">⋮</span><span class="ic">✕</span></div>
+      <div class="share">Sharing this tab · CoinPilot · 6 charts<span class="sp"></span>
+        <span class="tog" id="tog" onclick="toggleRoom()"></span><span class="am">Agent mode</span></div>
+      <div class="gbody" id="gbody">
+        <div class="hero"><span class="st">✦</span><div><b>Gemini 4 Neon is here</b><div class="sub">Agent mode in Chrome · drives your tabs</div></div><span class="new">NEW</span></div>
+        <div class="code" id="code"></div>
+        <div id="reply"></div>
+        <div class="sec">⠿ Agents <span class="live" id="nlive">● 6 live</span></div>
+        <div id="agents"></div>
+        <div class="sec">Actions on this tab <span class="dot"></span></div>
+        <div class="acts" id="acts"></div>
+      </div>
+      <div class="gfoot">
+        <div class="runrow" id="runrow"><span class="spin"></span><span id="runtxt">Running 6 agents on this tab</span><span class="sp"></span>
+          <button class="stopbtn" id="stopbtn" onclick="toggleRoom()"><i></i><span>Stop</span></button></div>
+        <div class="ask"><span class="pl">+</span><input id="ask" placeholder="Ask Gemini · type a coin (SOL, PEPE…)" onkeydown="if(event.key==='Enter')ask()">
+          <span class="sty" id="sty"></span></div>
+        <div class="note">Live prices · demo account (paper) · not financial advice</div>
+      </div>
+    </aside>
   </div>`;
 }
 
-function agentChip(a) {
-  return `<div class="agc ${a.live ? "live" : ""}" style="--ac:${a.color}">
-    <span class="dot2"></span><span class="em">${a.emoji}</span>
-    <span class="nm">${esc(a.he)}</span><span class="stt">${esc(a.status)}</span></div>`;
+/* ---------- charts ---------- */
+function ensureCells(coins) {
+  const g = $("#grid");
+  const key = coins.map(c => c.coin).join(",");
+  if (g.dataset.key === key) return;
+  g.dataset.key = key;
+  g.innerHTML = coins.map(c => `<div class="cell" data-coin="${esc(c.coin)}" onclick="S.sel='${esc(c.coin)}'">
+      <canvas></canvas><div class="pins"></div>
+      <div class="chd"><div class="t"><span class="d"></span>${esc(c.coin)} <span class="tk">· ${esc(pair(c.coin))}</span></div>
+        <div class="ohlc num"></div>
+        <div class="tb"><button class="s" onclick="event.stopPropagation();openTrade('${esc(c.coin)}','short')">SELL</button>
+          <span class="pxx num"></span>
+          <button class="bu" onclick="event.stopPropagation();openTrade('${esc(c.coin)}','long')">BUY</button></div></div>
+    </div>`).join("") + `<div id="curs" style="position:absolute;inset:0;pointer-events:none;z-index:5"></div>`;
+  S.cur = {};
 }
 
-function coinCard(c) {
-  const t = c.action === "trade", side = c.side > 0;
-  const chg = c.chg24 == null ? "" : `<span class="${c.chg24 >= 0 ? "up" : "down"} num tiny">${c.chg24 >= 0 ? "+" : ""}${c.chg24.toFixed(1)}%</span>`;
-  const busy = S.busy[c.coin];
-  const p = c.position;
-  const lv = t && !p ? `<div class="lvls">
-      <span class="e">כניסה<br><b class="num">${fmt(c.entry)}</b></span>
-      <span class="s">סטופ<br><b class="num">${fmt(c.sl)}</b></span>
-      <span class="t">יעד ${c.rr ? c.rr + "R" : ""}<br><b class="num">${fmt(c.tp)}</b></span></div>` : "";
-  const pos = p ? `<div class="posbar"><span>פוזיציה ${p.side > 0 ? "לונג" : "שורט"} ${p.be ? "· 🛡️" : ""} · ${p.best_r}R</span>
-      <span class="num ${p.upnl >= 0 ? "up" : "down"}">${p.upnl >= 0 ? "+" : ""}${usd(p.upnl)}</span>
-      <button class="xbtn" onclick="closeTrade('${c.coin}')">✕ סגור</button></div>` : "";
-  const btns = p ? "" : `<div class="tbtns">
-      <button class="sell ${busy ? "off" : ""}" onclick="openTrade('${c.coin}','short')">SELL</button>
-      <button class="buy ${busy ? "off" : ""}" onclick="openTrade('${c.coin}','long')">BUY</button></div>`;
-  return `<div class="coin ${t ? (side ? "long" : "short") : ""} ${p ? "held" : ""}">
-    <div class="hd"><div><span class="sym">${esc(c.coin)}</span> ${chg}<div class="src">${esc(c.source || "")}</div></div>
-      <div class="hr"><div class="px num">${fmt(c.price)}</div>${btns}</div></div>
-    <div class="chartwrap"><canvas class="ch" data-coin="${esc(c.coin)}"></canvas><div class="pins"></div></div>
-    <div class="ft"><span class="pill">🟢 ${c.longs} · 🔴 ${c.shorts}</span>
-      <span class="pill">${t ? (side ? "▲ רוב לונג" : "▼ רוב שורט") : "⏸ ממתין"}</span></div>
-    ${lv}${pos}</div>`;
+function ema(vals, n) { const k = 2 / (n + 1); let e = vals[0]; return vals.map(v => (e = v * k + e * (1 - k))); }
+
+function drawCell(cell, c, pos) {
+  const cv = $("canvas", cell);
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = cell.clientWidth, h = cell.clientHeight;
+  if (!w || !h) return;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const x = cv.getContext("2d"); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
+  const K = c.candles || [];
+  const AXW = 50, top = 70, volH = Math.max(18, h * 0.14), bot = h - volH - 6;
+  cell._scale = null;
+  if (K.length < 2) { x.fillStyle = "#b2b5be"; x.font = "11px sans-serif"; x.fillText("loading…", 10, h / 2); return; }
+  let mn = Math.min(...K.map(k => k[3])), mx = Math.max(...K.map(k => k[2]));
+  const lv = pos || (c.action === "trade" ? c : null);
+  if (lv) [lv.entry, lv.sl, lv.tp].forEach(p => { if (p) { mn = Math.min(mn, p); mx = Math.max(mx, p); } });
+  const pad = (mx - mn) * 0.06 || mx * 0.005; mn -= pad; mx += pad;
+  const Y = p => top + (mx - p) / (mx - mn || 1) * (bot - top);
+  const n = K.length, cw = (w - AXW - 6) / n, bw = Math.max(1.2, cw * 0.66);
+  const X = i => 4 + i * cw + cw / 2;
+  cell._scale = { Y, w, h, AXW, X, n };
+  // grid
+  x.strokeStyle = "#f0f3fa"; x.lineWidth = 1;
+  for (let i = 1; i < 5; i++) { const yy = top + (bot - top) * i / 5; x.beginPath(); x.moveTo(0, yy); x.lineTo(w - AXW, yy); x.stroke(); }
+  for (let i = 1; i < 6; i++) { const xx = (w - AXW) * i / 6; x.beginPath(); x.moveTo(xx, 40); x.lineTo(xx, h); x.stroke(); }
+  // price axis
+  x.fillStyle = "#787b86"; x.font = "9.5px -apple-system,sans-serif"; x.textAlign = "left";
+  for (let i = 0; i <= 4; i++) { const p = mx - (mx - mn) * (i + .5) / 5; x.fillText(fmt(p), w - AXW + 4, Y(p) + 3); }
+  x.strokeStyle = "#e0e3eb"; x.beginPath(); x.moveTo(w - AXW + .5, 0); x.lineTo(w - AXW + .5, h); x.stroke();
+  // volume
+  const vmax = Math.max(...K.map(k => k[5] || 0)) || 1;
+  K.forEach((k, i) => {
+    const up = k[4] >= k[1], vh = (k[5] || 0) / vmax * volH;
+    x.fillStyle = up ? "#08998140" : "#f2364540"; x.fillRect(X(i) - bw / 2, h - 3 - vh, bw, vh);
+  });
+  // moving averages (TradingView-ish: blue fast, orange slow)
+  const cl = K.map(k => k[4]);
+  [[ema(cl, 9), "#2962ff"], [ema(cl, 21), "#ff9800"]].forEach(([m, col]) => {
+    x.strokeStyle = col; x.lineWidth = 1.2; x.beginPath();
+    m.forEach((p, i) => (i ? x.lineTo(X(i), Y(p)) : x.moveTo(X(i), Y(p)))); x.stroke();
+  });
+  // candles
+  K.forEach((k, i) => {
+    const up = k[4] >= k[1], col = up ? "#089981" : "#f23645";
+    x.strokeStyle = col; x.fillStyle = col; x.lineWidth = 1;
+    x.beginPath(); x.moveTo(X(i), Y(k[2])); x.lineTo(X(i), Y(k[3])); x.stroke();
+    const yo = Y(k[1]), yc = Y(k[4]);
+    x.fillRect(X(i) - bw / 2, Math.min(yo, yc), bw, Math.max(1, Math.abs(yc - yo)));
+  });
+  // levels
+  const line = (p, col, dash, wdt) => { if (!p) return; x.strokeStyle = col; x.setLineDash(dash); x.lineWidth = wdt || 1; x.beginPath(); x.moveTo(0, Y(p)); x.lineTo(w - AXW, Y(p)); x.stroke(); x.setLineDash([]); };
+  if (lv) { line(lv.tp, "#089981", [5, 4]); line(lv.sl, "#f23645", [5, 4]); line(lv.entry, lv.side > 0 ? "#2962ff" : "#f23645", [2, 3], 1.3); }
+  // entry marker triangle at the entry candle
+  if (pos && pos.ts) {
+    let i = K.findIndex(k => k[0] >= pos.ts); if (i < 0) i = n - 1;
+    const long = pos.side > 0, yy = long ? Y(K[i][3]) + 9 : Y(K[i][2]) - 9;
+    x.fillStyle = long ? "#2962ff" : "#f23645"; x.beginPath();
+    if (long) { x.moveTo(X(i), yy - 5); x.lineTo(X(i) - 4, yy + 2); x.lineTo(X(i) + 4, yy + 2); }
+    else { x.moveTo(X(i), yy + 5); x.lineTo(X(i) - 4, yy - 2); x.lineTo(X(i) + 4, yy - 2); }
+    x.fill();
+  }
+  // last-price dotted line
+  const last = cl[n - 1];
+  x.strokeStyle = K[n - 1][4] >= K[n - 1][1] ? "#089981" : "#f23645"; x.setLineDash([1, 2]);
+  x.beginPath(); x.moveTo(0, Y(last)); x.lineTo(w - AXW, Y(last)); x.stroke(); x.setLineDash([]);
 }
 
-function feedItem(a) {
-  const col = AGCOLOR[a.agent] || "#8a97b0";
-  const tag = a.tag ? `<span class="tag ${a.tag}">${a.tag}</span>` : "";
-  return `<div class="it"><span class="no">${a.id}</span><span class="ag" style="background:${col}">${esc(AGHE[a.agent] || a.agent)}</span>
-    <span class="tx">${esc(a.verb)} ${a.coin ? `<span class="co">${esc(a.coin)}</span>` : ""}${a.detail ? ` · <span class="muted">${esc(a.detail)}</span>` : ""}</span>${tag}</div>`;
+function pinsFor(cell, c, pos) {
+  const box = $(".pins", cell), sc = cell._scale;
+  if (!sc) { box.innerHTML = ""; return; }
+  const clamp = y => Math.max(44, Math.min(sc.h - 8, y));
+  const out = [];
+  const K = c.candles, lastK = K[K.length - 1];
+  const up = lastK[4] >= lastK[1];
+  out.push(`<span class="ax px" style="top:${clamp(sc.Y(lastK[4]))}px;background:${up ? "#089981" : "#f23645"}">${fmt(lastK[4])}</span>`);
+  const lv = pos || (c.action === "trade" ? c : null);
+  if (lv) {
+    const lx = Math.round((sc.w - sc.AXW) * 0.06);
+    out.push(`<span class="ax tp" style="top:${clamp(sc.Y(lv.tp))}px">TP</span>`);
+    out.push(`<span class="ax sl" style="top:${clamp(sc.Y(lv.sl))}px">SL</span>`);
+    out.push(`<span class="ax ${lv.side > 0 ? "buy" : "sell"}" style="top:${clamp(sc.Y(lv.entry))}px">${lv.side > 0 ? "BUY" : "SELL"}</span>`);
+    out.push(`<span class="lab tp" style="left:${lx}px;top:${clamp(sc.Y(lv.tp))}px">TP</span>`);
+    out.push(`<span class="lab sl" style="left:${lx}px;top:${clamp(sc.Y(lv.sl))}px">SL${pos && pos.be ? " · BE" : ""}</span>`);
+    if (pos) out.push(`<span class="lab ${pos.side > 0 ? "buy" : "sell"}" style="left:${Math.round((sc.w - sc.AXW) * 0.55)}px;top:${clamp(sc.Y(pos.entry))}px">${pos.side > 0 ? "BUY" : "SELL"} ${pos.qty < 1 ? pos.qty.toPrecision(2) : Math.round(pos.qty)}</span>`);
+  }
+  box.innerHTML = out.join("");
 }
 
-function renderRoom() {
-  const s = S.snap;
-  if (!s) return `<div class="empty">טוען את החדר…</div>`;
-  const chips = `<div class="chips" style="margin:2px 0">${STYLES.map(([k, l]) => `<button class="${s.style === k ? "on" : ""}" onclick="setStyle('${k}')">${l}</button>`).join("")}</div>`;
-  const agents = `<div class="agentbar">${s.agents.map(agentChip).join("")}</div>`;
-  const acc = s.account;
-  const stat = `<div class="row statrow"><span class="tiny muted">${acc.open} פתוחות · ${acc.closed} נסגרו${acc.win != null ? " · " + acc.win + "% הצלחה" : ""}</span>
-    <span class="tiny muted">מדד פחד/חמדנות ${s.fng ? s.fng.value : "—"}</span></div>`;
-  const grid = `<div class="grid">${s.coins.map(coinCard).join("")}</div>`;
-  const feed = `<div class="feed"><div class="fh">⚡ פעולות הסוכנים על הטאב</div>${(s.actions.length ? s.actions : [{ id: 0, agent: "entry", verb: "לחץ ▶ הפעל כדי שהסוכנים יתחילו", coin: "", detail: "", tag: "" }]).map(feedItem).join("")}</div>`;
-  return chips + agents + stat + grid + feed +
-    `<div class="note">מחירים אמיתיים (MEXC/Bybit) · עסקאות דמו לתרגול — לא ברוקר אמיתי, לא ייעוץ. לחצני BUY/SELL פותחים עסקת דמו ידנית.</div>`;
+/* ---------- agent cursors: one glowing pointer per role, gliding to what it's working on ---------- */
+const ARROW = c => `<svg viewBox="0 0 12 12"><path d="M1 1 L11 5 L6.5 6.5 L5 11 Z" fill="${c}" stroke="#fff" stroke-width="1"/></svg>`;
+function cellPoint(coin, price, fx) {
+  const cell = document.querySelector(`.cell[data-coin="${coin}"]`); if (!cell) return null;
+  const sc = cell._scale;
+  const y = sc && price ? Math.max(48, Math.min(sc.h - 24, sc.Y(price))) : cell.clientHeight * (0.35 + Math.random() * 0.4);
+  const xw = sc ? (sc.w - sc.AXW) : cell.clientWidth;
+  return { x: cell.offsetLeft + xw * fx, y: cell.offsetTop + y - 8 };
 }
-
-function paintRoom() {
-  const s = S.snap; if (!s) return;
-  document.querySelectorAll("canvas.ch").forEach(cv => {
-    const c = s.coins.find(z => z.coin === cv.dataset.coin); if (!c) return;
-    drawChart(cv, c); placePins(cv, c);
+function targets(s) {
+  const P = s.positions || [], coins = s.coins.map(c => c.coin);
+  const lastBy = ag => (s.actions || []).find(a => a.agent === ag && a.coin && coins.includes(a.coin));
+  const pick = arr => arr[Math.floor(Date.now() / 9000) % arr.length];
+  const t = {};
+  const entryA = lastBy("entry"), best = s.coins.filter(c => c.action === "trade").sort((a, b) => (b.strength || 0) - (a.strength || 0))[0];
+  const ec = (entryA && entryA.coin) || (best && best.coin) || coins[0];
+  const ecard = s.coins.find(c => c.coin === ec);
+  t.entry = [ec, ecard && (ecard.position ? ecard.position.entry : ecard.entry || ecard.price), 0.58];
+  const sc = lastBy("scalper"); const scc = (sc && sc.coin) || (best && best.coin) || coins[1 % coins.length];
+  t.scalper = [scc, (s.coins.find(c => c.coin === scc) || {}).price, 0.72];
+  const net = P.reduce((a, p) => a + p.side, 0);
+  const hedgeP = P.filter(p => (net >= 0 ? p.side < 0 : p.side > 0));
+  const hc = hedgeP.length ? pick(hedgeP).coin : coins[2 % coins.length];
+  const hcard = s.coins.find(c => c.coin === hc) || {};
+  t.hedge = [hc, hcard.position ? hcard.position.entry : hcard.price, 0.42];
+  if (P.length) { const rp = pick(P); t.risk = [rp.coin, rp.sl, 0.3]; }
+  else t.risk = [coins[3 % coins.length], null, 0.3];
+  const win = P.slice().sort((a, b) => b.upnl - a.upnl)[0];
+  t.exit = win ? [win.coin, win.tp, 0.8] : [coins[4 % coins.length], null, 0.8];
+  t.news = [coins[Math.floor(Date.now() / 14000) % coins.length], null, 0.5];
+  return t;
+}
+function moveCursors(jitterOnly) {
+  const s = S.snap, layer = $("#curs"); if (!s || !layer) return;
+  if (!jitterOnly || !S.tg) S.tg = targets(s);
+  AG.forEach(ag => {
+    let el = S.cur[ag];
+    if (!el || !el.isConnected) {
+      el = document.createElement("div"); el.className = "cur " + ag; el.style.setProperty("--cc", COL[ag]);
+      el.innerHTML = ARROW(COL[ag]) + `<span>${ag}</span>`; layer.appendChild(el); S.cur[ag] = el;
+    }
+    const [coin, price, fx] = S.tg[ag];
+    const p = cellPoint(coin, price, fx + (Math.random() - .5) * 0.08); if (!p) return;
+    if (!s.running) { p.y = (el._y != null ? el._y : p.y); p.x = (el._x != null ? el._x : p.x); }
+    el._x = p.x; el._y = p.y;
+    el.style.left = p.x + "px"; el.style.top = (p.y + (Math.random() - .5) * 10) + "px";
+    el.style.opacity = s.running ? 1 : .45;
+  });
+}
+function bigPills(s) {
+  const layer = $("#curs"); if (!layer) return;
+  layer.querySelectorAll(".big").forEach(e => e.remove());
+  const now = Date.now() / 1000;
+  (s.actions || []).filter(a => a.verb === "סגר" && (a.tag === "TP" || a.tag === "SL") && now - a.ts < 90).slice(0, 3).forEach(a => {
+    const cell = document.querySelector(`.cell[data-coin="${a.coin}"]`); if (!cell) return;
+    const b = document.createElement("div"); b.className = "big " + (a.tag === "TP" ? "tp" : "sl");
+    b.textContent = a.tag === "TP" ? "take profit" : "stop hit";
+    b.style.left = (cell.offsetLeft + cell.clientWidth * 0.62) + "px"; b.style.top = (cell.offsetTop + cell.clientHeight * 0.42) + "px";
+    layer.appendChild(b);
   });
 }
 
-/* trade actions */
+function paintGrid() {
+  const s = S.snap; if (!s) return;
+  const coins = s.coins.slice(0, 6);
+  ensureCells(coins);
+  const byCoin = {}; (s.positions || []).forEach(p => (byCoin[p.coin] = p));
+  coins.forEach(c => {
+    const cell = document.querySelector(`.cell[data-coin="${c.coin}"]`); if (!cell) return;
+    const K = c.candles || [], k = K[K.length - 1];
+    const pos = byCoin[c.coin];
+    cell.classList.toggle("sel", S.sel === c.coin);
+    $(".t .d", cell).style.background = c.chg24 == null || c.chg24 >= 0 ? "#089981" : "#f23645";
+    $(".ohlc", cell).innerHTML = k ? `O <b class="${k[4] >= k[1] ? "up" : "dn"}">${fmt(k[1])}</b> H <b class="${k[4] >= k[1] ? "up" : "dn"}">${fmt(k[2])}</b> L <b class="${k[4] >= k[1] ? "up" : "dn"}">${fmt(k[3])}</b> C <b class="${k[4] >= k[1] ? "up" : "dn"}">${fmt(k[4])}</b>`
+      + (c.chg24 != null ? ` <b class="${c.chg24 >= 0 ? "up" : "dn"}">${c.chg24 >= 0 ? "+" : ""}${c.chg24.toFixed(2)}%</b>` : "") : "";
+    $(".pxx", cell).textContent = pos ? (pos.side > 0 ? "LONG " : "SHORT ") + sgn(pos.upnl) : "—";
+    $(".pxx", cell).className = "pxx num " + (pos ? (pos.upnl >= 0 ? "up" : "dn") : "");
+    cell.querySelectorAll(".tb button").forEach(b => b.classList.toggle("off", !!(S.busy[c.coin] || pos)));
+    drawCell(cell, c, pos);
+    pinsFor(cell, c, pos);
+  });
+  moveCursors(false);
+  bigPills(s);
+}
+
+/* ---------- account strip + bottom panel ---------- */
+function spark(vals, col, w = 46, h = 12) {
+  if (!vals || vals.length < 2) vals = [0, 0];
+  const mn = Math.min(...vals), mx = Math.max(...vals);
+  const pts = vals.map((v, i) => `${(i / (vals.length - 1) * w).toFixed(1)},${(h - 1 - (v - mn) / ((mx - mn) || 1) * (h - 2)).toFixed(1)}`).join(" ");
+  return `<svg class="spk" width="${w}" height="${h}"><polyline points="${pts}" fill="none" stroke="${col}" stroke-width="1.3"/></svg>`;
+}
+function paintStrip() {
+  const s = S.snap, a = s.account, t = s.totals || {};
+  const realizedSeries = (s.history || []).slice().reverse().reduce((acc, h) => (acc.push((acc[acc.length - 1] || 0) + h.pnl), acc), [0]);
+  $("#strip").innerHTML = `
+    <span>Account Balance<b class="num">${usd(a.balance)}</b>${spark(realizedSeries.map(v => a.start + v), "#2962ff")}</span>
+    <span>Equity<b class="num">${usd(a.equity)}</b>${spark(S.eqHist, a.equity >= a.start ? "#089981" : "#f23645")}</span>
+    <span>Realized P&amp;L<b class="num ${t.realized >= 0 ? "up" : "dn"}">${sgn(t.realized || 0)}</b>${spark(realizedSeries, "#089981")}</span>
+    <span>Unrealized P&amp;L<b class="num ${a.upnl >= 0 ? "up" : "dn"}">${sgn(a.upnl)}</b></span>
+    <span>Trades<b class="num">${t.trades || 0}</b></span>
+    <span>Win rate<b class="num">${a.win != null ? a.win + "%" : "—"}</b></span>
+    <span>Fees<b class="num">${usd(t.fees || 0)}</b></span>`;
+}
+const TABS = [["pos", "Positions"], ["ord", "Orders"], ["hist", "Order History"], ["bal", "Balance History"], ["jr", "Trading Journal"]];
+function agPill(ag) { return `<span class="agp ${ag}" style="background:${COL[ag] || "#787b86"}">${esc(ag)}</span>`; }
+function coinIc(c) { return `<span class="ic" style="background:${COINCOL[c] || "#787b86"}">${esc(c.slice(0, 1))}</span>`; }
+function hhmm(ts) { if (!ts) return "—"; const d = new Date(ts * 1000); return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); }
+function paintBottom() {
+  const s = S.snap, P = s.positions || [];
+  const live = (s.agents || []).filter(a => a.live).length;
+  $("#bptabs").innerHTML = TABS.map(([k, l]) => `<button class="${S.bp === k ? "on" : ""}" onclick="setBp('${k}')">${l}${k === "pos" && P.length ? " " + P.length : ""}</button>`).join("")
+    + `<span class="sp"></span><span class="ag">Agents ${s.running ? 6 : 0}/6 · ${live} active</span>`;
+  let h = "";
+  if (S.bp === "pos") {
+    h = P.length ? `<table><tr><th>Symbol</th><th>Side</th><th>Size</th><th>Entry</th><th>Take Profit</th><th>Stop Loss</th><th>Last</th><th>Unrealized P&amp;L</th><th>Agent</th><th></th></tr>` +
+      P.map(p => `<tr><td>${coinIc(p.coin)}<b>${esc(p.symbol)}</b></td>
+        <td class="side ${p.side > 0 ? "l" : "s"}">${p.side > 0 ? "Long" : "Short"}</td>
+        <td class="num">${fmt(p.qty)}</td><td class="num">${fmt(p.entry)}</td>
+        <td class="num up">${fmt(p.tp)}</td><td class="num dn">${fmt(p.sl)}${p.be ? " · BE" : ""}</td><td class="num">${fmt(p.last)}</td>
+        <td class="num ${p.upnl >= 0 ? "up" : "dn"}">${spark(S.upHist[p.id], p.upnl >= 0 ? "#089981" : "#f23645", 54, 14)} ${sgn(p.upnl)}</td>
+        <td>${agPill(p.agent)}</td><td><button class="xx" title="Close" onclick="closeTrade('${esc(p.coin)}')">✕</button></td></tr>`).join("") + `</table>`
+      : `<div class="emptyrow">No open positions. Agents will click BUY/SELL when a setup appears — or click one yourself on a chart.</div>`;
+  } else if (S.bp === "ord") {
+    const O = s.coins.filter(c => c.action === "trade" && !c.position);
+    h = O.length ? `<table><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Take Profit</th><th>Stop Loss</th><th>R:R</th><th>Strength</th><th></th></tr>` +
+      O.map(c => `<tr><td>${coinIc(c.coin)}<b>${esc(pair(c.coin))}</b></td><td class="side ${c.side > 0 ? "l" : "s"}">${c.side > 0 ? "Buy" : "Sell"}</td>
+        <td>Signal</td><td class="num">${fmt(c.entry)}</td><td class="num up">${fmt(c.tp)}</td><td class="num dn">${fmt(c.sl)}</td>
+        <td class="num">${c.rr || "—"}</td><td class="num">${c.strength != null ? Math.round(c.strength) : "—"}</td>
+        <td><button class="xx" style="color:#2962ff" onclick="openTrade('${esc(c.coin)}','${c.side > 0 ? "long" : "short"}')">▶</button></td></tr>`).join("") + `</table>`
+      : `<div class="emptyrow">No pending signals right now.</div>`;
+  } else if (S.bp === "hist") {
+    const H = s.history || [];
+    h = H.length ? `<table><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Size</th><th>Entry</th><th>Exit</th><th>Reason</th><th>Fees</th><th>P&amp;L</th><th>Agent</th></tr>` +
+      H.map(p => `<tr><td class="mut">${hhmm(p.exit_ts)}</td><td>${coinIc(p.coin)}<b>${esc(pair(p.coin))}</b></td><td class="side ${p.side > 0 ? "l" : "s"}">${p.side > 0 ? "Long" : "Short"}</td>
+        <td class="num">${fmt(p.qty)}</td><td class="num">${fmt(p.entry)}</td><td class="num">${fmt(p.exit)}</td>
+        <td>${({ tp: "take profit", sl: "stop", stall: "momentum stalled", expired: "expired", manual: "manual" })[p.reason] || esc(p.reason)}</td>
+        <td class="num mut">${usd(p.fees)}</td><td class="num ${p.pnl >= 0 ? "up" : "dn"}">${sgn(p.pnl)}</td><td>${agPill(p.agent)}</td></tr>`).join("") + `</table>`
+      : `<div class="emptyrow">No closed trades yet.</div>`;
+  } else if (S.bp === "bal") {
+    h = `<div style="position:relative;height:100%;min-height:120px"><canvas id="balcv" style="position:absolute;inset:0;width:100%;height:100%"></canvas></div>`;
+  } else {
+    const A = s.actions || [];
+    h = `<table><tr><th>#</th><th>Time</th><th>Agent</th><th>Action</th><th>Note</th></tr>` +
+      A.map(a => `<tr><td class="mut">${a.id}</td><td class="mut">${hhmm(a.ts)}</td><td>${agPill(a.agent)}</td><td>${esc(actText(a))}</td><td class="mut" dir="auto">${esc(a.detail || "")}</td></tr>`).join("") + `</table>`;
+  }
+  $("#bpbody").innerHTML = h;
+  if (S.bp === "bal") drawBalance();
+}
+function drawBalance() {
+  const cv = $("#balcv"); if (!cv) return;
+  const s = S.snap, a = s.account;
+  const pts = [a.start]; (s.history || []).slice().reverse().forEach(h => pts.push(pts[pts.length - 1] + h.pnl)); pts.push(a.equity);
+  const dpr = Math.min(2, window.devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight;
+  cv.width = w * dpr; cv.height = h * dpr; const x = cv.getContext("2d"); x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const mn = Math.min(...pts), mx = Math.max(...pts), Y = v => 10 + (mx - v) / ((mx - mn) || 1) * (h - 24), X = i => 10 + i / (pts.length - 1) * (w - 70);
+  x.strokeStyle = "#2962ff"; x.lineWidth = 1.6; x.beginPath(); pts.forEach((v, i) => (i ? x.lineTo(X(i), Y(v)) : x.moveTo(X(i), Y(v)))); x.stroke();
+  x.lineTo(X(pts.length - 1), h - 10); x.lineTo(X(0), h - 10); x.closePath(); x.fillStyle = "#2962ff14"; x.fill();
+  x.fillStyle = "#787b86"; x.font = "10px sans-serif"; x.fillText(usd(mx), w - 56, 14); x.fillText(usd(mn), w - 56, h - 12);
+}
+
+/* ---------- Gemini sidebar ---------- */
+function paintSide() {
+  const s = S.snap;
+  const model = s.llm ? s.llm.replace(/^openai\//, "") : "rules-engine";
+  $("#code").innerHTML = `<span class="p">›</span> <span class="k">build</span> desk · CoinPilot<br>
+    <span class="p">›</span> <span class="k">split</span> roles → 6 agents<br>
+    <span class="p">›</span> <span class="k">spawn</span> <span class="ce">entry</span> <span class="cs">scalper</span> <span class="ch">hedge</span><br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="cr">risk</span> <span class="cx">exit</span> <span class="cn">news</span><br>
+    <span class="p">›</span> <span class="k">model</span> ${esc(model)} · ${esc(s.style)}<br>
+    <span class="p">›</span> <span class="k">click</span> BUY / SELL · ${Math.min(6, s.coins.length)} charts <span class="caret"></span>`;
+  // per-agent activity bars from the last actions (8 buckets of ~recent activity)
+  const A = s.actions || [];
+  const live = (s.agents || []).filter(a => a.live).length;
+  $("#nlive").textContent = s.running ? `● ${6} live` : "○ paused";
+  $("#agents").innerHTML = (s.agents || []).map(a => {
+    const mine = A.filter(z => z.agent === a.key).length;
+    const bars = Array.from({ length: 8 }, (_, i) => 3 + ((mine * 7 + i * 13 + a.key.length * 5) % 8) * (a.live ? 1 : .4));
+    return `<div class="agrow" title="${esc(a.say || a.status || "")}"><span class="d" style="background:${COL[a.key]}"></span><span class="n">${a.key}</span>
+      <span class="s">${esc(a.en || a.status || "")}</span>
+      <span class="bars">${bars.map(b => `<i style="height:${b}px;background:${COL[a.key]}"></i>`).join("")}</span></div>`;
+  }).join("");
+  // actions: oldest → newest, auto-scroll to the newest like the video
+  const acts = A.slice(0, 24).reverse();
+  const box = $("#acts"), gb = $("#gbody");
+  const atBottom = gb.scrollHeight - gb.scrollTop - gb.clientHeight < 40;
+  const maxId = A.length ? A[0].id : 0;
+  box.innerHTML = acts.length ? acts.map(a => `<div class="act ${a.id > S.seen && S.seen ? "fresh" : ""}"><span class="no">${a.id}</span>
+      <span class="tag ${a.agent}" style="background:${COL[a.agent] || "#787b86"}">${esc(a.agent)}</span>
+      <span class="tx" title="${esc(a.detail || "")}">${esc(actText(a))}</span>${a.tag ? `<span class="tt ${a.tag}">${a.tag}</span>` : "<span></span>"}</div>`).join("")
+    : `<div class="mut" style="padding:6px 0">Press ▶ Start — the agents begin clicking.</div>`;
+  if (maxId > S.seen && (atBottom || !S.seen)) gb.scrollTop = gb.scrollHeight;
+  S.seen = maxId;
+  $("#reply").innerHTML = S.reply || "";
+  $("#sty").innerHTML = STYLES.map(([k, l]) => `<button class="${s.style === k ? "on" : ""}" onclick="setStyle('${k}')">${l}</button>`).join("");
+}
+
+function paintChrome() {
+  const s = S.snap, A = s.actions || [];
+  const top = (A.find(a => a.coin) || {}).coin || (s.coins[0] || {}).coin || "BTC";
+  $("#ttl").textContent = `${top} — Swarm 6`;
+  document.title = `${top} — Swarm 6 · CoinPilot`;
+  $("#tsym").textContent = pair(top);
+  const rp = $("#runpill"); rp.classList.toggle("off", !s.running);
+  $("span", rp).textContent = s.running ? "RUNNING · 6 cursors" : "PAUSED · 6 cursors";
+  $("#tog").classList.toggle("off", !s.running);
+  $("#runrow").classList.toggle("off", !s.running);
+  $("#runtxt").textContent = s.running ? "Running 6 agents on this tab" : "Agents paused";
+  const sb = $("#stopbtn"); sb.classList.toggle("go", !s.running); $("span", sb).textContent = s.running ? "Stop" : "Start";
+}
+
+function paint() {
+  if (!S.snap) return;
+  paintChrome(); paintGrid(); paintStrip(); paintBottom(); paintSide();
+}
+
+/* ---------- actions ---------- */
 async function openTrade(coin, side) {
-  if (S.busy[coin]) return; S.busy[coin] = true; render();
+  if (S.busy[coin]) return; S.busy[coin] = true; paint();
   try { await api(`/api/room/open/${encodeURIComponent(coin)}?side=${side}`, { method: "POST" }); }
-  catch (e) { alert("לא נפתחה עסקה: " + (e.error || "")); }
-  S.busy[coin] = false; await poll(true);
+  catch (e) { alert("Order rejected: " + (e.error || e.detail || "")); }
+  S.busy[coin] = false; await poll();
 }
 async function closeTrade(coin) {
   try { await api(`/api/room/close/${encodeURIComponent(coin)}`, { method: "POST" }); }
-  catch (e) { alert("לא נסגר: " + (e.error || "")); }
-  await poll(true);
+  catch (e) { alert("Close failed: " + (e.error || e.detail || "")); }
+  await poll();
 }
-
-/* analyzer */
-async function runAnalyze() {
-  const v = $("#azi").value.trim(); if (!v) return;
-  S.azCoin = v; S.az = "load"; render();
-  try { S.az = await api(`/api/analyze?symbol=${encodeURIComponent(v)}&style=${S.azStyle}`); }
-  catch (e) { S.az = { error: e.error || "לא נמצא מטבע כזה" }; }
-  render();
-}
-async function azPaper() {
-  try { await api(`/api/analyze/paper/${encodeURIComponent(S.azCoin)}?style=${S.azStyle}`, { method: "POST" }); alert("✅ נפתח בתיק הדמו"); setTab("port"); }
-  catch (e) { alert("לא נפתח: " + (e.error || e.message)); }
-}
-function azAgent(a) {
-  const col = a.bias > 0 ? "var(--green)" : a.bias < 0 ? "var(--red)" : "var(--muted)";
-  const dir = a.veto !== undefined ? (a.veto ? "חוסם" : "מאשר") : a.bias > 0 ? "לונג" : a.bias < 0 ? "שורט" : "ניטרלי";
-  return `<div class="acard"><div class="row"><b>${a.emoji} ${esc(a.name)}</b><span class="tiny" style="color:${col}">${dir} · ${a.conf}%</span></div>
-    <div class="bar"><i style="width:${a.conf}%;background:${col}"></i></div>
-    <div class="small" style="margin-top:6px">${esc(a.say)}</div><div class="tiny dim">${esc(a.detail || "")}</div></div>`;
-}
-function renderAnalyze() {
-  const d = S.az;
-  const form = `<div class="chips">${STYLES.map(([k, l]) => `<button class="${S.azStyle === k ? "on" : ""}" onclick="S.azStyle='${k}';${d && d !== 'load' ? 'runAnalyze()' : 'render()'}">${l}</button>`).join("")}</div>
-    <div class="inp"><input id="azi" placeholder="שם מטבע" value="${esc(S.azCoin)}" onkeydown="if(event.key==='Enter')runAnalyze()">
-      <button class="btn go" onclick="runAnalyze()">נתח 🔎</button></div>`;
-  if (!d) return form + `<div class="empty">הקלד מטבע (SOL, PEPE, BTC…) — תשעה סוכנים ינתחו וייתנו עסקה אחת.</div>`;
-  if (d === "load") return form + `<div class="empty">הסוכנים מנתחים את ${esc(S.azCoin)}…</div>`;
-  if (d.error) return form + `<div class="empty">${esc(d.error)}</div>`;
-  const t = d.action === "trade", side = d.side > 0;
-  const head = `<div class="verdict ${t ? (side ? "l" : "s") : ""}">
-    <div class="row"><div><b style="font-size:17px">${esc(d.symbol.replace(/USDT$/, ""))}</b> <span class="src">${d.source} · ${fmt(d.price)}</span></div>
-      <b style="color:${t ? (side ? "var(--green)" : "var(--red)") : "var(--muted)"}">${t ? (side ? "▲ לונג" : "▼ שורט") : "⏸ אין עסקה"}</b></div>
-    ${t ? `<div class="lvls"><span class="e">כניסה<br><b class="num">${fmt(d.entry)}</b></span><span class="s">סטופ<br><b class="num">${fmt(d.sl)}</b></span><span class="t">יעד ${d.rr}R<br><b class="num">${fmt(d.tp)}</b></span></div>
-      <button class="btn go" style="width:100%;margin-top:9px" onclick="azPaper()">💼 פתח בתיק הדמו</button>` : ""}
-    <div class="small" style="margin-top:8px;color:${t ? (side ? "var(--green)" : "var(--red)") : "var(--amber)"}">${esc(d.reason)}</div></div>`;
-  const reg = d.regime ? `<div class="acard"><div class="row"><b>🌍 מצב השוק</b><span class="tiny" style="color:${d.regime.btc_bias > 0 ? "var(--green)" : d.regime.btc_bias < 0 ? "var(--red)" : "var(--muted)"}">${d.regime.btc_bias > 0 ? "BTC עולה" : d.regime.btc_bias < 0 ? "BTC יורד" : "דשדוש"}</span></div><div class="tiny dim">${esc(d.regime.note)}</div></div>` : "";
-  return form + head + reg + `<h2>הסוכנים (${d.agree}/${d.n_agents})</h2>` + d.agents.map(azAgent).join("");
-}
-
-/* portfolio */
-async function renderPort() {
-  const s = S.snap; const acc = s ? s.account : null;
-  const open = s ? s.coins.filter(c => c.position) : [];
-  const stat = acc ? `<div class="agentbar" style="grid-template-columns:repeat(3,1fr)">
-      <div class="agc"><span class="nm">הון</span><span class="num" style="font-size:16px;font-weight:800">${usd(acc.equity)}</span></div>
-      <div class="agc"><span class="nm">פתוחות</span><span class="num" style="font-size:16px;font-weight:800">${acc.open}</span></div>
-      <div class="agc"><span class="nm">הצלחה</span><span class="num" style="font-size:16px;font-weight:800">${acc.win != null ? acc.win + "%" : "—"}</span></div>
-    </div>` : "";
-  const openList = open.length ? open.map(c => `<div class="acard"><div class="row"><b>${esc(c.coin)} ${c.position.side > 0 ? "▲ לונג" : "▼ שורט"}</b>
-      <span class="num ${c.position.upnl >= 0 ? "up" : "down"}">${c.position.upnl >= 0 ? "+" : ""}${usd(c.position.upnl)} · ${c.position.best_r}R</span></div>
-      <div class="lvls"><span class="e">כניסה<br>${fmt(c.position.entry)}</span><span class="s">סטופ ${c.position.be ? "🛡️" : ""}<br>${fmt(c.position.sl)}</span><span class="t">יעד<br>${fmt(c.position.tp)}</span></div>
-      <button class="btn ghost" style="width:100%;margin-top:8px" onclick="closeTrade('${c.coin}')">✕ סגור עסקה</button></div>`).join("")
-    : `<div class="empty">אין פוזיציות פתוחות. פתח מהחדר (BUY/SELL) או מהמנתח.</div>`;
-  return stat + `<div class="row" style="margin-top:10px"><h2>פוזיציות פתוחות</h2><button class="btn ghost tiny" onclick="resetPort()">איפוס תיק</button></div>` + openList;
-}
-async function resetPort() { if (!confirm("לאפס את תיק הדמו ל-$1000?")) return; await api("/api/room/reset", { method: "POST" }); await poll(true); }
-
-/* ---------- shell ---------- */
-async function render() {
-  app.innerHTML = topbar() + `<div id="view"></div>`;
-  const v = $("#view");
-  if (S.tab === "room") { v.innerHTML = renderRoom(); paintRoom(); }
-  else if (S.tab === "analyze") v.innerHTML = renderAnalyze();
-  else if (S.tab === "port") v.innerHTML = await renderPort();
-}
-function setTab(t) { S.tab = t; render(); }
-function setStyle(k) { S.style = k; api(`/api/room/style/${k}`, { method: "POST" }).then(() => poll(true)); }
 async function toggleRoom() {
   const on = S.snap && S.snap.running;
   await api(`/api/room/${on ? "stop" : "start"}`, { method: "POST" });
-  await poll(true);
+  await poll();
 }
-async function poll(force) {
+function setStyle(k) { S.style = k; api(`/api/room/style/${k}`, { method: "POST" }).then(poll); }
+function setBp(k) { S.bp = k; if (S.snap) paintBottom(); }
+
+/* the "Ask Gemini" box: type a coin → the 9-agent analyzer answers in the sidebar */
+async function ask() {
+  const inp = $("#ask"), q = inp.value.trim(); if (!q) return;
+  inp.value = "";
+  const low = q.toLowerCase();
+  if (["stop", "pause", "עצור"].includes(low)) { if (S.snap.running) await toggleRoom(); return; }
+  if (["start", "run", "go", "הפעל"].includes(low)) { if (!S.snap.running) await toggleRoom(); return; }
+  const sym = q.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  S.reply = `<div class="hero" style="border-color:#dadce0;box-shadow:none"><span class="st">✦</span><div><b style="color:#202124">${esc(sym)}</b><div class="sub">9 agents analyzing…</div></div></div>`;
+  paintSide();
+  try {
+    const d = await api(`/api/analyze?symbol=${encodeURIComponent(sym)}&style=${S.snap.style}`);
+    const t = d.action === "trade", L = d.side > 0;
+    S.reply = `<div class="hero" style="border-color:${t ? (L ? "#2962ff" : "#f23645") : "#dadce0"};box-shadow:none;flex-direction:column;gap:3px">
+      <div style="display:flex;width:100%;align-items:center"><b style="color:#202124">${esc(d.symbol)}</b><span class="mut" style="margin-left:6px">${fmt(d.price)}</span>
+        <span style="margin-left:auto;font-weight:700;color:${t ? (L ? "#2962ff" : "#f23645") : "#787b86"}">${t ? (L ? "BUY" : "SELL") : "NO TRADE"}</span></div>
+      ${t ? `<div class="sub num">entry ${fmt(d.entry)} · SL <span class="dn">${fmt(d.sl)}</span> · TP <span class="up">${fmt(d.tp)}</span> · ${d.rr}R · ${d.agree}/${d.n_agents} agree</div>` : ""}
+      <div class="sub" dir="auto">${esc(d.reason || "")}</div>
+      ${t ? `<button class="stopbtn" style="margin-top:4px" onclick="paperAsk('${esc(sym)}')">▶ Open in demo</button>` : ""}</div>`;
+  } catch (e) { S.reply = `<div class="hero" style="border-color:#dadce0;box-shadow:none"><span class="st">✦</span><div class="sub">${esc(e.detail || e.error || "Couldn't find that coin")}</div></div>`; }
+  paintSide();
+}
+async function paperAsk(sym) {
+  try { await api(`/api/analyze/paper/${encodeURIComponent(sym)}?style=${S.snap.style}`, { method: "POST" }); S.reply = ""; S.bp = "pos"; }
+  catch (e) { alert("Not opened: " + (e.detail || e.error || "")); }
+  await poll();
+}
+
+async function poll() {
   try {
     const snap = await api(`/api/snapshot?style=${S.style}`);
     S.snap = snap; S.style = snap.style;
-    if (S.tab === "room") render();
-    else if (force) render();
-  } catch (e) { if (!S.snap) app.innerHTML = topbar() + `<div class="empty">אין חיבור לשרת.</div>`; }
+    S.eqHist.push(snap.account.equity); if (S.eqHist.length > 60) S.eqHist.shift();
+    (snap.positions || []).forEach(p => { const h = (S.upHist[p.id] = S.upHist[p.id] || []); h.push(p.upnl); if (h.length > 40) h.shift(); });
+    paint();
+  } catch (e) {
+    if (!S.snap) $("#acts").innerHTML = `<div class="mut">No connection to the server${e.error ? " · " + esc(e.error) : ""}.</div>`;
+  }
 }
 
-render(); poll(true);
-setInterval(() => { if (S.tab === "room") poll(); }, 5000);
-window.addEventListener("resize", paintRoom);
-Object.assign(window, { setTab, setStyle, toggleRoom, runAnalyze, azPaper, resetPort, openTrade, closeTrade, S, render });
+skeleton(); poll();
+setInterval(poll, 5000);
+setInterval(() => moveCursors(true), 2600);   // cursors keep drifting between polls, like live pointers
+let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(paint, 120); });
+Object.assign(window, { S, openTrade, closeTrade, toggleRoom, setStyle, setBp, ask, paperAsk });

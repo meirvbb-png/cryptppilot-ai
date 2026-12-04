@@ -15,7 +15,7 @@ CP_TOKEN=secret python -m coinpilot.main      # http://localhost:8300/?token=sec
 - `CP_TOKEN` — קוד גישה (נוצר אוטומטית אם לא נקבע; נשמר ב-`CP_DATA_DIR/token.txt`).
 - `CP_PORT` / `PORT` — פורט (ברירת מחדל 8300).
 - `CP_DATA_DIR` — תיקיית הנתונים (SQLite + טוקן).
-- `CP_WATCHLIST` — רשימת מטבעות, מופרדת בפסיקים (ברירת מחדל `BTC,ETH,SOL,BNB,XRP,DOGE,PEPE,ADA`).
+- `CP_WATCHLIST` — רשימת מטבעות, מופרדת בפסיקים (ברירת מחדל `BTC,ETH,SOL,XRP,DOGE,PEPE`).
 - `CP_AUTORUN` — סורק אוטומטי 24/7: החדר מתחיל לסחור מיד בעלייה (ברירת מחדל `1`). `CP_AUTORUN=0` מעלה בהשהיה.
 - `CP_LLM_KEY` / `CP_LLM_BASE` / `CP_LLM_MODEL` — סוכן "חדשות AI" (כל ספק תואם-OpenAI). בלי מפתח הסוכן כבוי ובמקומו רץ מדד פחד/חמדנות.
 
