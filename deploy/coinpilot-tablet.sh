@@ -8,7 +8,8 @@
 #
 # What it does: installs what's missing, clones/updates the repo, runs CoinPilot on the tablet,
 # opens it at  http://localhost:8300 , and every minute pulls any new code I push and restarts.
-set -e
+# No global `set -e` — a single transient failure shouldn't abort the whole launcher.
+termux-wake-lock 2>/dev/null || true                     # FIRST: stop Android killing us mid-install
 BRANCH="claude/computer-check-optimization-l2lweg"
 REPO="https://github.com/meirvbb-png/cryptppilot-ai"
 PORT=8300
@@ -22,25 +23,33 @@ if [ -z "$TOKEN" ]; then
 fi
 
 echo "== CoinPilot טבלט =="
-termux-wake-lock 2>/dev/null || true                   # keep Android from sleeping the loop
+echo "[1/4] מתקין כלים (proot-distro, git, curl)…"
+yes | pkg update >/dev/null 2>&1 || true
 pkg install -y proot-distro git curl >/dev/null 2>&1 || true
-proot-distro install debian >/dev/null 2>&1 || true    # no-op if already installed
+
+if proot-distro list --installed 2>/dev/null | grep -qi debian; then
+  echo "[2/4] Debian כבר מותקן ✓"
+else
+  echo "[2/4] מתקין Debian (הורדה ראשונית ~כמה דקות — אל תסגור את החלון)…"
+  proot-distro install debian || { echo '  ❌ התקנת Debian נכשלה. הרץ שוב את אותה פקודה — זה ימשיך מהנקודה הזאת.'; exit 1; }
+fi
 
 run() { proot-distro login debian -- bash -lc "$1"; }
 
-# first-time setup inside Debian: clone + venv + deps
+# first-time setup inside Debian: clone + venv + deps (visible, so a slow step doesn't look frozen)
+echo "[3/4] מגדיר את האפליקציה (clone + ספריות, פעם ראשונה לוקח כמה דקות)…"
 run "
-  set -e
   apt-get update -qq >/dev/null 2>&1 || true
-  command -v python3 >/dev/null || apt-get install -y -qq python3 python3-venv python3-pip git >/dev/null 2>&1
-  cd /root
-  [ -d cryptppilot-ai ] || git clone -q -b $BRANCH $REPO cryptppilot-ai
+  command -v python3 >/dev/null 2>&1 || apt-get install -y -qq python3 python3-venv python3-pip git >/dev/null 2>&1
+  cd /root || exit 1
+  [ -d cryptppilot-ai ] || git clone -q -b $BRANCH $REPO cryptppilot-ai || exit 1
   cd cryptppilot-ai && git fetch -q origin $BRANCH && git reset --hard -q origin/$BRANCH
   [ -d .venv ] || python3 -m venv .venv
   cmp -s coinpilot/requirements.txt .venv/cp-installed.txt 2>/dev/null || {
     .venv/bin/pip install -q -r coinpilot/requirements.txt && cp coinpilot/requirements.txt .venv/cp-installed.txt
   }
-"
+" || { echo '  ❌ ההגדרה נכשלה. הרץ שוב את אותה פקודה.'; exit 1; }
+echo "[4/4] מפעיל…"
 
 # Optional: AI news agent. Put your key in CP_LLM_KEY to turn it on. Stays private on the tablet.
 # Works with any OpenAI-compatible provider — just set the three CP_LLM_* vars:
