@@ -41,15 +41,20 @@ def _chat(prompt):
     base = os.environ.get("CP_LLM_BASE", "https://api.openai.com/v1").rstrip("/")
     key = os.environ.get("CP_LLM_KEY", "")
     model = os.environ.get("CP_LLM_MODEL", "gpt-4o-mini")
-    body = json.dumps({
-        "model": model, "temperature": 0.2, "max_tokens": 160,
+    payload = {
+        "model": model, "temperature": 0.2, "max_tokens": 400,
         "messages": [
             {"role": "system", "content": "You are a crypto market sentiment analyst. Reply ONLY with compact JSON: "
              '{"bias": -1|0|1, "conf": 0-100, "say": "<one short sentence in Hebrew>"}. '
              "bias is the short-term market direction, conf your confidence."},
             {"role": "user", "content": prompt},
         ],
-    }).encode()
+    }
+    # Reasoning models (e.g. Groq openai/gpt-oss-*, qwen3) spend the token budget on a hidden
+    # reasoning pass and return empty content unless the effort is capped.
+    if "gpt-oss" in model or "qwen3" in model or model.startswith("o1") or model.startswith("o3"):
+        payload["reasoning_effort"] = "low"
+    body = json.dumps(payload).encode()
     req = urllib.request.Request(base + "/chat/completions", data=body, headers={
         "Authorization": "Bearer " + key, "Content-Type": "application/json",
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"})
