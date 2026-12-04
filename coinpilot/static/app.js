@@ -4,7 +4,7 @@
 const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
 const LS = { get(k, d) { try { const v = localStorage.getItem("cp_" + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem("cp_" + k, JSON.stringify(v)); } catch (e) {} } };
-const S = { ctf: LS.get("ctf", {}), cv: {}, cells: {}, amount: LS.get("amount", 100), lev: LS.get("lev", 5), pin: null, snap: null, style: "day", bp: "mine", busy: {}, upHist: {}, eqHist: [], seen: 0, cur: {}, reply: null, sel: null };
+const S = { otype: LS.get("otype", "market"), trail: LS.get("trail", false), drag: null, stats: null, jr: null, ctf: LS.get("ctf", {}), cv: {}, cells: {}, amount: LS.get("amount", 100), lev: LS.get("lev", 5), pin: null, snap: null, style: "day", bp: "mine", busy: {}, upHist: {}, eqHist: [], seen: 0, cur: {}, reply: null, sel: null };
 const AG = ["entry", "scalper", "hedge", "risk", "exit", "news"];
 const COL = { coach: "#0ea5e9", you: "#131722", entry: "#22ab94", scalper: "#d500f9", hedge: "#7c4dff", risk: "#ff6d00", exit: "#00c853", news: "#ffd600" };
 const STYLES = [["scalp", "scalp"], ["day", "day"], ["swing", "swing"]];
@@ -59,9 +59,12 @@ function skeleton() {
       <div class="urlbar"><span class="nav">‹ › ⟳</span><div class="omni"><b>coinpilot.ample.run</b>/chart/swarm-6</div></div>
       <div class="tvtop">
         <button class="b sym" id="tsym">BTCUSDT</button><span class="sep"></span>
-        <button class="b opt">1m</button><button class="b opt">ƒx Indicators</button><span class="sep opt"></span>
-        <button class="b opt">⏰ Alert</button><button class="b opt" style="color:#2962ff">⟲ Replay</button>
-        <button class="b opt">⏮ ⏸ ⏭</button><span class="sp"></span>
+        <button class="b" onclick="indMenu(event)">ƒx<span class="opt"> Indicators</span></button><span class="sep opt"></span>
+        <button class="b" onclick="addAlert(S.pin || (chooseSix(S.snap)[0] || {}).coin)">⏰<span class="opt"> Alert</span></button>
+        <button class="b sndbtn" title="Sound alerts on/off" onclick="NOTE.toggle()">${NOTE.sound ? "🔊" : "🔇"}</button><span class="sp"></span>
+        <span class="otype" title="Market = now · Limit = waits for your price · Trail = the stop follows the price">
+          <select id="otype"><option value="market">Market</option><option value="limit">Limit</option></select>
+          <label><input type="checkbox" id="trail"> Trail</label></span>
         <span class="amt" title="How much of your demo money goes into each trade you open">Amount $<input id="amt" type="number" min="1" step="10" inputmode="decimal">
           ×<select id="lev">${[1, 2, 3, 5, 10, 20].map(l => `<option value="${l}">${l}</option>`).join("")}</select>
           <span class="free num" id="free"></span></span>
@@ -113,6 +116,7 @@ function ensureCells(coins) {
   g.innerHTML = coins.map(c => `<div class="cell" data-coin="${esc(c.coin)}" onclick="pin('${esc(c.coin)}')">
       <canvas></canvas><div class="pins"></div>
       <div class="chd"><div class="t"><span class="d"></span>${esc(c.coin)} <span class="tk">· ${esc(pair(c.coin))}</span><button class="exp" title="Full screen" onclick="event.stopPropagation();openChart('${esc(c.coin)}')">⤢</button>
+          <button class="bell" title="Price alert" onclick="event.stopPropagation();addAlert('${esc(c.coin)}')">🔔</button>
           <button class="golive" title="Back to latest" onclick="event.stopPropagation();cellLive('${esc(c.coin)}')">⇥</button>
           <span class="tfs">${CELL_TFS.map(t => `<button data-tf="${t}" onclick="event.stopPropagation();cellTf('${esc(c.coin)}','${t}')">${t}</button>`).join("")}</span></div>
         <div class="ohlc num"></div>
@@ -134,7 +138,9 @@ function drawCell(cell, c, pos) {
   cv.width = w * dpr; cv.height = h * dpr;
   const x = cv.getContext("2d"); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
   const K = c.candles || [];
-  const AXW = 50, top = 70, volH = Math.max(18, h * 0.14), bot = h - volH - 6;
+  const OS = IND.oscs().slice(0, h < 260 ? 1 : 2), oscH = Math.max(34, h * 0.15);   // short cells: one oscillator
+  const AXW = 50, top = 70, volH = OS.length ? 0 : Math.max(18, h * 0.14), bot = h - (OS.length ? OS.length * oscH : volH) - 6;
+  const full = c.full || K, from = c.from || 0;
   cell._scale = null;
   if (K.length < 2) { x.fillStyle = "#b2b5be"; x.font = "11px sans-serif"; x.fillText("loading…", 10, h / 2); return; }
   let mn = Math.min(...K.map(k => k[3])), mx = Math.max(...K.map(k => k[2]));
@@ -144,7 +150,7 @@ function drawCell(cell, c, pos) {
   const Y = p => top + (mx - p) / (mx - mn || 1) * (bot - top);
   const n = K.length, cw = (w - AXW - 6) / n, bw = Math.max(1.2, cw * 0.66);
   const X = i => 4 + i * cw + cw / 2;
-  cell._scale = { Y, w, h, AXW, X, n };
+  cell._scale = { Y, w, h, AXW, X, n, top, bot, mn, mx, P: yy => mx - (yy - top) / (bot - top) * (mx - mn) };
   // grid
   x.strokeStyle = "#f0f3fa"; x.lineWidth = 1;
   for (let i = 1; i < 5; i++) { const yy = top + (bot - top) * i / 5; x.beginPath(); x.moveTo(0, yy); x.lineTo(w - AXW, yy); x.stroke(); }
@@ -153,18 +159,18 @@ function drawCell(cell, c, pos) {
   x.fillStyle = "#787b86"; x.font = "9.5px -apple-system,sans-serif"; x.textAlign = "left";
   for (let i = 0; i <= 4; i++) { const p = mx - (mx - mn) * (i + .5) / 5; x.fillText(fmt(p), w - AXW + 4, Y(p) + 3); }
   x.strokeStyle = "#e0e3eb"; x.beginPath(); x.moveTo(w - AXW + .5, 0); x.lineTo(w - AXW + .5, h); x.stroke();
-  // volume
+  // volume (or the oscillator panes when RSI / MACD are on)
   const vmax = Math.max(...K.map(k => k[5] || 0)) || 1;
-  K.forEach((k, i) => {
+  if (!OS.length) K.forEach((k, i) => {
     const up = k[4] >= k[1], vh = (k[5] || 0) / vmax * volH;
     x.fillStyle = up ? "#08998140" : "#f2364540"; x.fillRect(X(i) - bw / 2, h - 3 - vh, bw, vh);
   });
-  // moving averages (TradingView-ish: blue fast, orange slow)
+  // indicators: computed over every loaded candle so they don't restart at the left edge
   const cl = K.map(k => k[4]);
-  [[ema(cl, 9), "#2962ff"], [ema(cl, 21), "#ff9800"]].forEach(([m, col]) => {
-    x.strokeStyle = col; x.lineWidth = 1.2; x.beginPath();
-    m.forEach((p, i) => (i ? x.lineTo(X(i), Y(p)) : x.moveTo(X(i), Y(p)))); x.stroke();
-  });
+  const ID = IND.calc(full), XI = i => X(i - from);
+  x.save(); x.beginPath(); x.rect(0, top - 30, w - AXW, bot - top + 30); x.clip();
+  IND.overlay(x, ID, from, from + n - 1, XI, Y); x.restore();
+  OS.forEach((k, j) => IND.osc(x, k, ID, from, from + n - 1, XI, 0, w - AXW, bot + 6 + j * oscH, oscH, true));
   // candles
   K.forEach((k, i) => {
     const up = k[4] >= k[1], col = up ? "#089981" : "#f23645";
@@ -175,7 +181,10 @@ function drawCell(cell, c, pos) {
   });
   // levels
   const line = (p, col, dash, wdt) => { if (!p) return; x.strokeStyle = col; x.setLineDash(dash); x.lineWidth = wdt || 1; x.beginPath(); x.moveTo(0, Y(p)); x.lineTo(w - AXW, Y(p)); x.stroke(); x.setLineDash([]); };
-  if (lv) { line(lv.tp, "#089981", [5, 4]); line(lv.sl, "#f23645", [5, 4]); line(lv.entry, lv.side > 0 ? "#2962ff" : "#f23645", [2, 3], 1.3); }
+  if (lv) { line(lv.tp, "#089981", [5, 4], pos && pos.agent === "you" ? 1.6 : 1); line(lv.sl, "#f23645", [5, 4], pos && pos.agent === "you" ? 1.6 : 1); line(lv.entry, lv.side > 0 ? "#2962ff" : "#f23645", [2, 3], 1.3); }
+  const inR = p => p > mn && p < mx;
+  (c.pend || []).forEach(o => { if (inR(o.price)) line(o.price, "#7c4dff", [6, 3], 1.4); });
+  (c.alerts || []).forEach(a => { if (inR(a.price)) line(a.price, "#ff9800", [2, 2], 1.2); });
   // entry marker triangle at the entry candle
   if (pos && pos.ts) {
     let i = K.findIndex(k => k[0] >= pos.ts); if (i < 0) i = c.panned ? -1 : n - 1;
@@ -211,6 +220,10 @@ function pinsFor(cell, c, pos) {
     out.push(`<span class="lab sl" style="left:${lx}px;top:${clamp(sc.Y(lv.sl))}px">SL${pos && pos.be ? " · BE" : ""}</span>`);
     if (pos) out.push(`<span class="lab ${pos.side > 0 ? "buy" : "sell"}" style="left:${Math.round((sc.w - sc.AXW) * 0.55)}px;top:${clamp(sc.Y(pos.entry))}px">${pos.side > 0 ? "BUY" : "SELL"} ${pos.qty < 1 ? pos.qty.toPrecision(2) : Math.round(pos.qty)}</span>`);
   }
+  const inR = p => p > sc.mn && p < sc.mx;
+  (c.pend || []).forEach(o => { if (inR(o.price)) out.push(`<span class="lab lim" style="left:${Math.round((sc.w - sc.AXW) * 0.3)}px;top:${sc.Y(o.price)}px">LIMIT ${o.side > 0 ? "BUY" : "SELL"} ${fmt(o.price)}</span>`); });
+  (c.alerts || []).forEach(a => { if (inR(a.price)) out.push(`<span class="lab alr" style="left:${Math.round((sc.w - sc.AXW) * 0.78)}px;top:${sc.Y(a.price)}px">🔔 ${fmt(a.price)}</span>`); });
+  if (pos && pos.agent === "you" && !S.drag) out.push(`<span class="draghint" style="top:${clamp(sc.Y(pos.sl))}px">⇅</span><span class="draghint" style="top:${clamp(sc.Y(pos.tp))}px">⇅</span>`);
   box.innerHTML = out.join("");
 }
 
@@ -321,14 +334,15 @@ function paintStrip() {
     <span>Win rate<b class="num">${a.win != null ? a.win + "%" : "—"}</b></span>
     <span>Fees<b class="num">${usd(t.fees || 0)}</b></span>`;
 }
-const TABS = [["mine", "My Trades"], ["pos", "Positions"], ["ord", "Orders"], ["hist", "Order History"], ["bal", "Balance History"], ["jr", "Trading Journal"]];
+const TABS = [["mine", "My Trades"], ["pos", "Positions"], ["ord", "Orders"], ["hist", "Order History"], ["perf", "Performance"], ["jr", "Trading Journal"], ["bal", "Balance History"], ["log", "Activity"]];
 function agPill(ag) { return `<span class="agp ${ag}" style="background:${COL[ag] || "#787b86"}">${esc(ag)}</span>`; }
 function coinIc(c) { return `<span class="ic" style="background:${COINCOL[c] || "#787b86"}">${esc(c.slice(0, 1))}</span>`; }
 function hhmm(ts) { if (!ts) return "—"; const d = new Date(ts * 1000); return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); }
 function paintBottom() {
   const s = S.snap, P = s.positions || [];
   const live = (s.agents || []).filter(a => a.live).length;
-  $("#bptabs").innerHTML = TABS.map(([k, l]) => `<button class="${S.bp === k ? "on" : ""}" onclick="setBp('${k}')">${l}${k === "pos" && P.length ? " " + P.length : ""}</button>`).join("")
+  const nOrd = (s.pending || []).length + (s.alerts || []).filter(a => a.status === "active").length;
+  $("#bptabs").innerHTML = TABS.map(([k, l]) => `<button class="${S.bp === k ? "on" : ""}" onclick="setBp('${k}')">${l}${k === "pos" && P.length ? " " + P.length : ""}${k === "ord" && nOrd ? " " + nOrd : ""}</button>`).join("")
     + `<span class="sp"></span><span class="ag">Agents ${s.running ? 6 : 0}/6 · ${live} active</span>`;
   let h = "";
   if (S.bp === "mine") {
@@ -344,7 +358,19 @@ function paintBottom() {
       : `<div class="emptyrow">No open positions. Agents will click BUY/SELL when a setup appears — or click one yourself on a chart.</div>`;
   } else if (S.bp === "ord") {
     const O = s.coins.filter(c => c.action === "trade" && !c.position);
-    h = O.length ? `<table><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Take Profit</th><th>Stop Loss</th><th>R:R</th><th>Strength</th><th></th></tr>` +
+    const PO = s.pending || [], AL = (s.alerts || []);
+    h = `<div class="emptyrow" style="padding:7px 10px"><b>Your limit orders</b> · ${PO.length} &nbsp; <b>Price alerts</b> · ${AL.filter(a => a.status === "active").length}</div>`;
+    if (PO.length) h += `<table class="rt"><tr><th>Symbol</th><th>Side</th><th>Limit</th><th>Now</th><th>Invested</th><th>Take Profit</th><th>Stop Loss</th><th>Expires</th><th></th></tr>` +
+      PO.map(o => `<tr onclick="openChart('${esc(o.coin)}')"><td data-l="" class="sy">${coinIc(o.coin)}<b>${esc(pair(o.coin))}</b></td><td data-l="Side" class="side ${o.side > 0 ? "l" : "s"}">Limit ${o.side > 0 ? "Buy" : "Sell"}${o.trail ? " · trail" : ""}</td>
+        <td data-l="Limit" class="num"><b>${fmt(o.price)}</b></td><td data-l="Now" class="num">${fmt(o.last)} <span class="mut">(${o.last ? ((o.price / o.last - 1) * 100).toFixed(2) : "—"}%)</span></td>
+        <td data-l="Invested" class="num">${usd(o.margin)} ×${o.lev}</td><td data-l="Take Profit" class="num up">${fmt(o.tp)}</td><td data-l="Stop Loss" class="num dn">${fmt(o.sl)}</td>
+        <td data-l="Expires" class="mut">in ${Math.max(0, (o.expires - Date.now() / 1000) / 3600).toFixed(1)}h</td><td class="cx"><button class="xx" onclick="event.stopPropagation();cancelOrder(${o.id})">✕ Cancel</button></td></tr>`).join("") + `</table>`;
+    if (AL.length) h += `<table class="rt"><tr><th>Alert</th><th>Price</th><th>Status</th><th></th></tr>` +
+      AL.map(a => `<tr><td data-l="" class="sy">🔔 ${coinIc(a.coin)}<b>${esc(pair(a.coin))}</b></td><td data-l="${a.dir > 0 ? "Rises to" : "Falls to"}" class="num">${a.dir > 0 ? "▲" : "▼"} ${fmt(a.price)}</td>
+        <td data-l="Status">${a.status === "active" ? `<b style="color:#ff9800">waiting</b>` : `<span class="up">hit ${hhmm(a.hit_ts)}</span>`}</td>
+        <td class="cx">${a.status === "active" ? `<button class="xx" onclick="delAlert(${a.id})">✕</button>` : ""}</td></tr>`).join("") + `</table>`;
+    h += `<div class="emptyrow" style="padding:7px 10px"><b>Agent signals</b> — press ▶ to open one yourself</div>`;
+    h += O.length ? `<table><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Take Profit</th><th>Stop Loss</th><th>R:R</th><th>Strength</th><th></th></tr>` +
       O.map(c => `<tr><td>${coinIc(c.coin)}<b>${esc(pair(c.coin))}</b></td><td class="side ${c.side > 0 ? "l" : "s"}">${c.side > 0 ? "Buy" : "Sell"}</td>
         <td>Signal</td><td class="num">${fmt(c.entry)}</td><td class="num up">${fmt(c.tp)}</td><td class="num dn">${fmt(c.sl)}</td>
         <td class="num">${c.rr || "—"}</td><td class="num">${c.strength != null ? Math.round(c.strength) : "—"}</td>
@@ -358,15 +384,21 @@ function paintBottom() {
         <td>${({ tp: "take profit", sl: "stop", stall: "momentum stalled", expired: "expired", manual: "manual" })[p.reason] || esc(p.reason)}</td>
         <td class="num mut">${usd(p.fees)}</td><td class="num ${p.pnl >= 0 ? "up" : "dn"}">${sgn(p.pnl)}</td><td>${agPill(p.agent)}</td></tr>`).join("") + `</table>`
       : `<div class="emptyrow">No closed trades yet.</div>`;
+  } else if (S.bp === "perf") {
+    h = perfView();
+  } else if (S.bp === "jr") {
+    h = journalView();
   } else if (S.bp === "bal") {
     h = `<div style="position:relative;height:100%;min-height:120px"><canvas id="balcv" style="position:absolute;inset:0;width:100%;height:100%"></canvas></div>`;
   } else {
     const A = s.actions || [];
-    h = `<table><tr><th>#</th><th>Time</th><th>Agent</th><th>Action</th><th>Note</th></tr>` +
+    h = `<div class="emptyrow" style="padding:7px 10px">Everything the agents and you did, newest first</div>`;
+    h += `<table><tr><th>#</th><th>Time</th><th>Agent</th><th>Action</th><th>Note</th></tr>` +
       A.map(a => `<tr><td class="mut">${a.id}</td><td class="mut">${hhmm(a.ts)}</td><td>${agPill(a.agent)}</td><td>${esc(actText(a))}</td><td class="mut" dir="auto">${esc(a.detail || "")}</td></tr>`).join("") + `</table>`;
   }
   $("#bpbody").innerHTML = h;
   if (S.bp === "bal") drawBalance();
+  if (S.bp === "perf") drawPerf();
 }
 function drawBalance() {
   const cv = $("#balcv"); if (!cv) return;
@@ -437,11 +469,35 @@ function paint() {
 
 /* ---------- actions ---------- */
 async function openTrade(coin, side) {
-  if (S.busy[coin]) return; S.busy[coin] = true; paint();
-  let ok = false;
-  try { await api(`/api/room/open/${encodeURIComponent(coin)}?side=${side}&amount=${S.amount}&lev=${S.lev}`, { method: "POST" }); ok = true; }
+  if (S.busy[coin]) return;
+  let q = "";
+  if (S.otype === "limit") {
+    const c = (S.snap.coins || []).find(z => z.coin === coin), px = c && c.price;
+    const def = px ? px * (side === "long" ? 0.99 : 1.01) : "";
+    const v = prompt(`Limit ${side === "long" ? "BUY" : "SELL"} ${coin}USDT — now ${fmt(px)}\nEnter your price (${side === "long" ? "below" : "above"} the market):`, def ? (+def.toPrecision(6)).toString() : "");
+    if (v == null) return;
+    const lp = parseFloat(String(v).replace(/,/g, "")); if (!(lp > 0)) { alert("מחיר לא תקין"); return; }
+    q += `&limit=${lp}`;
+  }
+  if (S.trail) q += "&trail=1";
+  S.busy[coin] = true; paint();
+  let ok = false, r = null;
+  try { r = await api(`/api/room/open/${encodeURIComponent(coin)}?side=${side}&amount=${S.amount}&lev=${S.lev}${q}`, { method: "POST" }); ok = true; }
   catch (e) { alert("לא נפתחה עסקה: " + (e.detail || e.error || "")); }
-  S.busy[coin] = false; if (ok) { S.bp = "mine"; S.pin = coin; } await poll(); if (ok) showChart(coin);
+  S.busy[coin] = false; if (ok) { S.bp = r && r.pending ? "ord" : "mine"; S.pin = coin; if (r && r.pending) NOTE.toast(`⏳ Limit order placed · ${coin}`, "Waiting for your price (24h)", "info", coin); }
+  await poll(); if (ok) showChart(coin);
+}
+async function partialClose(id) {
+  try { await api(`/api/room/partial/${id}?frac=0.5`, { method: "POST" }); } catch (e) { alert("לא נסגר: " + (e.detail || e.error || "")); }
+  await poll();
+}
+async function cancelOrder(id) {
+  try { await api(`/api/room/cancel/${id}`, { method: "POST" }); } catch (e) { alert("לא בוטל: " + (e.detail || e.error || "")); }
+  await poll();
+}
+async function setTrail(id, on) {
+  try { await api(`/api/room/trail/${id}?on=${on ? 1 : 0}`, { method: "POST" }); } catch (e) {}
+  await poll();
 }
 async function closeTrade(coin, id) {
   try { await api(`/api/room/close/${encodeURIComponent(coin)}${id ? "?id=" + id : ""}`, { method: "POST" }); }
@@ -504,13 +560,17 @@ function renderCell(coin) {
     st.span = Math.max(15, Math.min(st.span, 600));
     const span = Math.min(st.span, K.length);
     st.off = Math.max(0, Math.min(st.off, K.length - span));
-    const end = K.length - st.off, vis = K.slice(Math.max(0, end - span), end);
-    cc = Object.assign({}, d.c, { candles: vis, panned: st.off > 0, livePx: K[K.length - 1][4] });
+    const end = K.length - st.off, from = Math.max(0, end - span), vis = K.slice(from, end);
+    cc = Object.assign({}, d.c, { candles: vis, full: K, from, panned: st.off > 0, livePx: K[K.length - 1][4] });
     if (end - span <= 0 && (st.off > 0 || st.span > K.length) && st.more && st.K.length) cvLoad(coin, true);
   } else cc = Object.assign({}, d.c, { candles: [] });
   cell.classList.toggle("panned", st.off > 0);
-  drawCell(cell, cc, d.pos);
-  if (cc.candles.length) pinsFor(cell, cc, d.pos); else $(".pins", cell).innerHTML = "";
+  cc.pend = (S.snap.pending || []).filter(o => o.coin === coin);
+  cc.alerts = (S.snap.alerts || []).filter(a => a.coin === coin && a.status === "active");
+  let pos = d.pos;
+  if (S.drag && S.drag.coin === coin && pos && pos.id === S.drag.p.id) pos = Object.assign({}, pos, { [S.drag.k]: S.drag.v });
+  drawCell(cell, cc, pos);
+  if (cc.candles.length) pinsFor(cell, cc, pos); else $(".pins", cell).innerHTML = "";
 }
 function cellLive(coin) { const st = cvState(coin); st.off = 0; renderCell(coin); }
 /* finger / mouse: drag sideways = scroll through time, pinch / wheel = zoom (page still scrolls vertically) */
@@ -525,14 +585,28 @@ function cellGestures(cell) {
     if (!e.ctrlKey && !e.altKey && !cell.matches(":hover")) return;
     e.preventDefault(); st.span = Math.round(st.span * (e.deltaY > 0 ? 1.15 : 1 / 1.15)); renderCell(coin);
   }, { passive: false });
-  cv.addEventListener("mousedown", e => { drag = { x: e.clientX, off: cvState(coin).off, moved: false }; e.preventDefault(); });
-  window.addEventListener("mousemove", e => { if (!drag || drag.touch) return; const dx = e.clientX - drag.x; if (Math.abs(dx) > 3) drag.moved = true; pan(dx); });
-  window.addEventListener("mouseup", () => { if (drag && !drag.touch) { if (drag.moved) cell._noclick = Date.now(); drag = null; } });
+  /* grab YOUR SL / TP line and drag it up / down (released → saved) */
+  const grab = (cx, cy) => {
+    const sc = cell._scale, d = S.cells[coin]; if (!sc || !d || !d.pos || d.pos.agent !== "you") return null;
+    const r = cv.getBoundingClientRect(), y = cy - r.top; if (cx - r.left > sc.w - 4) return null;
+    const hit = lineHit([d.pos], sc.Y, y, 12); if (!hit) return null;
+    S.drag = { coin, p: d.pos, k: hit.k, v: d.pos[hit.k] }; cell.classList.add("lining"); return S.drag;
+  };
+  const moveLine = cy => { const sc = cell._scale; if (!sc) return; const r = cv.getBoundingClientRect(); S.drag.v = sc.P(cy - r.top); renderCell(coin); };
+  const dropLine = () => { const d = S.drag; S.drag = null; cell.classList.remove("lining"); cell._noclick = Date.now(); if (d && Math.abs(d.v - d.p[d.k]) > 0) commitLine(d.p, d.k, +d.v.toPrecision(8)); else renderCell(coin); };
+  cv.addEventListener("mousedown", e => { e.preventDefault(); if (grab(e.clientX, e.clientY)) { drag = { line: true }; return; } drag = { x: e.clientX, off: cvState(coin).off, moved: false }; });
+  window.addEventListener("mousemove", e => { if (!drag || drag.touch) return; if (drag.line) { moveLine(e.clientY); return; } const dx = e.clientX - drag.x; if (Math.abs(dx) > 3) drag.moved = true; pan(dx); });
+  window.addEventListener("mouseup", () => { if (drag && !drag.touch) { if (drag.line) dropLine(); else if (drag.moved) cell._noclick = Date.now(); drag = null; } });
+  cv.addEventListener("mousemove", e => { if (drag) return; const sc = cell._scale, d = S.cells[coin]; if (!sc || !d || !d.pos || d.pos.agent !== "you") { cv.style.cursor = ""; return; } const r = cv.getBoundingClientRect(); cv.style.cursor = lineHit([d.pos], sc.Y, e.clientY - r.top, 12) ? "ns-resize" : ""; });
   cv.addEventListener("touchstart", e => {
-    if (e.touches.length === 2) { const [a, b] = e.touches; pinch = { d: Math.abs(a.clientX - b.clientX) || 1, span: cvState(coin).span }; drag = null; }
-    else if (e.touches.length === 1) drag = { x: e.touches[0].clientX, y: e.touches[0].clientY, off: cvState(coin).off, touch: true, dir: 0 };
+    if (e.touches.length === 2) { const [a, b] = e.touches; pinch = { d: Math.abs(a.clientX - b.clientX) || 1, span: cvState(coin).span }; if (S.drag) { S.drag = null; renderCell(coin); } drag = null; }
+    else if (e.touches.length === 1) {
+      const t = e.touches[0];
+      drag = grab(t.clientX, t.clientY) ? { line: true, touch: true } : { x: t.clientX, y: t.clientY, off: cvState(coin).off, touch: true, dir: 0 };
+    }
   }, { passive: true });
   cv.addEventListener("touchmove", e => {
+    if (drag && drag.line && e.touches.length === 1) { e.preventDefault(); moveLine(e.touches[0].clientY); return; }
     if (pinch && e.touches.length === 2) {
       e.preventDefault(); const [a, b] = e.touches, d = Math.abs(a.clientX - b.clientX) || 1;
       cvState(coin).span = Math.round(pinch.span * pinch.d / d); renderCell(coin); return;
@@ -542,7 +616,7 @@ function cellGestures(cell) {
     if (!drag.dir && Math.abs(dx) + Math.abs(dy) > 6) drag.dir = Math.abs(dx) > Math.abs(dy) ? 1 : 2;
     if (drag.dir === 1) { e.preventDefault(); drag.moved = true; pan(dx); }
   }, { passive: false });
-  cv.addEventListener("touchend", e => { if (drag && drag.moved) cell._noclick = Date.now(); if (e.touches.length < 2) pinch = null; if (!e.touches.length) drag = null; });
+  cv.addEventListener("touchend", e => { if (drag && drag.line) { dropLine(); drag = null; return; } if (drag && drag.moved) cell._noclick = Date.now(); if (e.touches.length < 2) pinch = null; if (!e.touches.length) drag = null; });
 }
 function pin(coin) { const c = document.querySelector(`.cell[data-coin="${coin}"]`); if (c && c._noclick && Date.now() - c._noclick < 400) return; S.pin = coin; paint(); }
 function showChart(coin) {
@@ -572,6 +646,8 @@ function mineTable(s) {
   const P = (s.positions || []).filter(p => p.agent === "you"), H = (s.history || []).filter(p => p.agent === "you");
   const real = H.reduce((a, p) => a + p.pnl, 0), un = P.reduce((a, p) => a + p.upnl, 0);
   let h = `<div class="emptyrow" style="padding:7px 10px">Your trades · open <b>${P.length}</b> · unrealized <b class="${un >= 0 ? "up" : "dn"}">${sgn(un)}</b> · closed <b>${H.length}</b> · realized <b class="${real >= 0 ? "up" : "dn"}">${sgn(real)}</b></div>`;
+  const PO = s.pending || [];
+  if (PO.length) h += `<div class="emptyrow" style="padding:4px 10px">⏳ ${PO.length} limit order${PO.length > 1 ? "s" : ""} waiting — <a href="#" onclick="setBp('ord');return false">see Orders</a></div>`;
   if (!P.length && !H.length) return h + `<div class="emptyrow">You haven't traded yet. Press <b style="color:#2962ff">BUY</b> or <b style="color:#f23645">SELL</b> on any chart — your trade will appear here.</div>`;
   const td = (l, v, c) => `<td data-l="${l}" class="${c || ""}">${v}</td>`;
   h += `<table class="rt"><tr><th>Status</th><th>Symbol</th><th>Side</th><th>Invested</th><th>Size</th><th>Entry</th><th>Take Profit</th><th>Stop Loss</th><th>Last / Exit</th><th>P&amp;L</th><th></th></tr>`;
@@ -579,7 +655,7 @@ function mineTable(s) {
       + td("Side", p.side > 0 ? "Long" : "Short", "side " + (p.side > 0 ? "l" : "s")) + td("Invested", `${usd(p.margin)} ×${p.lev}`, "num")
       + td("Size", fmt(p.qty), "num") + td("Entry", fmt(p.entry), "num") + td("Take Profit", fmt(p.tp), "num up") + td("Stop Loss", fmt(p.sl) + (p.be ? " · BE" : ""), "num dn")
       + td("Last", fmt(p.last), "num") + td("P&amp;L", `${spark(S.upHist[p.id], p.upnl >= 0 ? "#089981" : "#f23645", 54, 14)} ${sgn(p.upnl)} <span class="mut">(${(p.upnl / (p.margin || 1) * 100).toFixed(1)}%)</span>`, "num pl " + (p.upnl >= 0 ? "up" : "dn"))
-      + `<td class="cx"><button class="xx" title="Close" onclick="event.stopPropagation();closeTrade('${esc(p.coin)}',${p.id})">✕ Close</button></td></tr>`
+      + `<td class="cx"><button class="xx half" title="Close half" onclick="event.stopPropagation();partialClose(${p.id})">½</button><button class="xx trl ${p.trail ? "on" : ""}" title="Trailing stop" onclick="event.stopPropagation();setTrail(${p.id},${p.trail ? 0 : 1})">⤴ Trail</button><button class="xx" title="Close" onclick="event.stopPropagation();closeTrade('${esc(p.coin)}',${p.id})">✕ Close</button></td></tr>`
       + `<tr class="rvrow"><td colspan="11">${coachBox(p)}</td></tr>`).join("");
   h += H.map(p => `<tr class="done">` + td("", `<span class="mut">${hhmm(p.exit_ts)} · ${({ tp: "take profit", sl: "stop", stall: "stalled", expired: "expired", manual: "closed" })[p.reason] || esc(p.reason)}</span>`, "st")
       + td("", coinIc(p.coin) + `<b>${esc(pair(p.coin))}</b>`, "sy") + td("Side", p.side > 0 ? "Long" : "Short", "side " + (p.side > 0 ? "l" : "s"))
@@ -621,6 +697,75 @@ async function recheck(id) {
 }
 function setBp(k) { S.bp = k; if (S.snap) paintBottom(); }
 
+/* ---------- performance ---------- */
+async function loadStats() {
+  if (S._stl) return; S._stl = true;
+  try { S.stats = await api("/api/stats"); S.stats.t = Date.now(); } catch (e) {}
+  S._stl = false; if (S.bp === "perf") paintBottom();
+}
+const AGNAME = { you: "You", agents: "Agents (all)", entry: "entry", scalper: "scalper", hedge: "hedge", risk: "risk", exit: "exit", news: "news" };
+function perfSel(k) { S.perfBy = k; paintBottom(); }
+function perfView() {
+  const st = S.stats;
+  if (!st || Date.now() - st.t > 30000) loadStats();
+  if (!st) return `<div class="emptyrow">Loading performance…</div>`;
+  const a = st.all;
+  if (!a.n) return `<div class="emptyrow">No closed trades yet — performance appears after the first trade closes.</div>`;
+  const card = (l, v, c) => `<div class="pc"><span>${l}</span><b class="num ${c || ""}">${v}</b></div>`;
+  let h = `<div class="pcards">${card("Closed trades", a.n)}${card("Win rate", a.win + "%")}${card("Total P&amp;L", sgn(a.pnl), a.pnl >= 0 ? "up" : "dn")}${card("Max drawdown", "-" + usd(a.max_dd).replace("$", "$") + ` <small>(${a.max_dd_pct}%)</small>`, "dn")}${card("Avg R", (a.avg_r >= 0 ? "+" : "") + a.avg_r + "R")}${card("Profit factor", a.pf == null ? "∞" : a.pf)}${card("Best", sgn(a.best), "up")}${card("Worst", sgn(a.worst), "dn")}</div>`;
+  h += `<div class="eqwrap"><canvas id="perfcv"></canvas></div>`;
+  const by = S.perfBy || "owner";
+  h += `<div class="pseg">${[["owner", "You vs agents"], ["agent", "By agent"], ["coin", "By coin"]].map(([k, l]) => `<button class="${by === k ? "on" : ""}" onclick="perfSel('${k}')">${l}</button>`).join("")}</div>`;
+  const rows = by === "coin" ? st.coins.map(c => [c.coin, c]) : Object.entries(by === "agent" ? st.agents : st.owners);
+  const nm = k => by === "coin" ? coinIc(k) + `<b>${esc(k)}</b>` : (COL[k] ? agPill(k) : `<b>${esc(AGNAME[k] || k)}</b>`);
+  h += `<table class="rt"><tr><th>${by === "coin" ? "Coin" : "Who"}</th><th>Trades</th><th>Win %</th><th>P&amp;L</th><th>Avg R</th><th>Max DD</th><th>Best</th><th>Worst</th></tr>` +
+    rows.map(([k, g]) => `<tr><td data-l="" class="sy">${nm(k)}</td><td data-l="Trades" class="num">${g.n}</td><td data-l="Win %" class="num">${g.win}%</td>
+      <td data-l="P&amp;L" class="num ${g.pnl >= 0 ? "up" : "dn"}">${sgn(g.pnl)}</td><td data-l="Avg R" class="num">${g.avg_r}R</td><td data-l="Max DD" class="num dn">-${usd(g.max_dd)}</td>
+      <td data-l="Best" class="num up">${sgn(g.best)}</td><td data-l="Worst" class="num dn">${sgn(g.worst)}</td></tr>`).join("") + `</table>`;
+  return h;
+}
+function drawPerf() {
+  const cv = $("#perfcv"), st = S.stats; if (!cv || !st || !st.curve.length) return;
+  const pts = [[st.curve[0][0] - 1, st.start]].concat(st.curve);
+  const dpr = Math.min(2, window.devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight;
+  cv.width = w * dpr; cv.height = h * dpr; const x = cv.getContext("2d"); x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const vals = pts.map(p => p[1]); let mn = Math.min(...vals, st.start), mx = Math.max(...vals, st.start); const pd = (mx - mn) * 0.1 || 1; mn -= pd; mx += pd;
+  const Y = v => 8 + (mx - v) / (mx - mn) * (h - 22), X = i => 8 + i / Math.max(1, pts.length - 1) * (w - 76);
+  x.strokeStyle = "#b2b5be"; x.setLineDash([3, 3]); x.beginPath(); x.moveTo(8, Y(st.start)); x.lineTo(w - 68, Y(st.start)); x.stroke(); x.setLineDash([]);
+  let peak = -1e18; x.fillStyle = "#f2364522";
+  pts.forEach((p, i) => { peak = Math.max(peak, p[1]); if (p[1] < peak) x.fillRect(X(i) - 1, Y(peak), 2, Y(p[1]) - Y(peak)); });
+  const up = vals[vals.length - 1] >= st.start;
+  x.strokeStyle = up ? "#089981" : "#f23645"; x.lineWidth = 1.8; x.beginPath(); pts.forEach((p, i) => (i ? x.lineTo(X(i), Y(p[1])) : x.moveTo(X(i), Y(p[1])))); x.stroke();
+  x.lineTo(X(pts.length - 1), h - 14); x.lineTo(X(0), h - 14); x.closePath(); x.fillStyle = up ? "#08998114" : "#f2364514"; x.fill();
+  x.fillStyle = "#787b86"; x.font = "10px sans-serif"; x.fillText(usd(mx - pd), w - 64, 14); x.fillText(usd(mn + pd), w - 64, h - 16);
+  x.fillText("Equity curve · red = drawdown", 10, h - 2);
+}
+
+/* ---------- trading journal ---------- */
+async function loadJr(ai) {
+  if (S._jrl) return; S._jrl = true;
+  if (ai) { S.jrAi = "…"; paintBottom(); }
+  try { const d = await api("/api/journal" + (ai ? "?ai=1" : "")); d.t = Date.now(); if (ai) S.jrAi = d.ai || "המאמן החכם לא זמין כרגע (אין חיבור ל-LLM)"; S.jr = d; } catch (e) { if (ai) S.jrAi = "שגיאה"; }
+  S._jrl = false; if (S.bp === "jr") paintBottom();
+}
+function journalView() {
+  const j = S.jr;
+  if (!j || Date.now() - j.t > 30000) loadJr(false);
+  if (!j) return `<div class="emptyrow">Loading journal…</div>`;
+  if (!j.n) return `<div class="emptyrow" dir="rtl">היומן ריק. אחרי שתסגור עסקה שלך, יופיע כאן סיכום אוטומטי: תוצאה, כמה R, כמה זמן החזקת, האם הקשבת למאמן — ותובנות על טעויות שחוזרות.</div>`;
+  let h = `<div class="jr" dir="rtl"><div class="jh"><b>📓 יומן מסחר חכם</b> · ${j.n} עסקאות שלך<span class="sp"></span><button class="ap2" onclick="loadJr(true)">🤖 סיכום מהמאמן</button></div>`;
+  if (S.jrAi) h += `<div class="ai">${esc(S.jrAi).replace(/\n/g, "<br>")}</div>`;
+  if (j.tips.length) h += `<div class="tips"><b>תובנות</b><ul>${j.tips.map(t => `<li>${esc(t)}</li>`).join("")}</ul></div>`;
+  const pats = j.patterns.filter(p => p.tag !== "followed_plan");
+  if (pats.length) h += `<div class="pats">${pats.map(p => `<span class="pt ${p.pnl < 0 ? "dn" : "up"}">${esc(p.text)} · ×${p.n} · ${sgn(p.pnl)}</span>`).join("")}</div>`;
+  h += `<div class="notes">${j.notes.map(n => `<div class="note ${n.pnl >= 0 ? "w" : "l"}" onclick="openChart('${esc(n.coin)}')">
+      <div class="nh">${coinIc(n.coin)}<b>${esc(n.coin)}</b> <span class="side ${n.side > 0 ? "l" : "s"}">${n.side > 0 ? "Long" : "Short"}</span>
+        <span class="num ${n.pnl >= 0 ? "up" : "dn"}">${sgn(n.pnl)} · ${n.r >= 0 ? "+" : ""}${n.r}R</span><span class="sp"></span><span class="mut">${hhmm(n.exit_ts)} · ${esc(n.hold)}</span></div>
+      <div class="nt">${esc(n.lesson)}</div>
+      <div class="ntags">${n.tag_text.map((t, i) => `<i class="${n.tags[i] === "followed_plan" ? "ok" : ""}">${esc(t)}</i>`).join("")}${n.coach ? `<i class="co">מאמן בפתיחה: ${({ keep: "להשאיר", adjust: "לשנות", close: "לא להיכנס" })[n.coach] || n.coach}</i>` : ""}</div></div>`).join("")}</div></div>`;
+  return h;
+}
+
 /* the "Ask Gemini" box: type a coin → the 9-agent analyzer answers in the sidebar */
 async function ask() {
   const inp = $("#ask"), q = inp.value.trim(); if (!q) return;
@@ -654,6 +799,7 @@ async function poll() {
   try {
     const snap = await api(`/api/snapshot?style=${S.style}`);
     S.snap = snap; S.style = snap.style;
+    NOTE.check(snap.actions);
     S.eqHist.push(snap.account.equity); if (S.eqHist.length > 60) S.eqHist.shift();
     (snap.positions || []).forEach(p => { const h = (S.upHist[p.id] = S.upHist[p.id] || []); h.push(p.upnl); if (h.length > 40) h.shift(); });
     paint();
@@ -665,8 +811,12 @@ async function poll() {
 skeleton();
 $("#amt").addEventListener("change", e => { const v = parseFloat(e.target.value); if (v >= 1) { S.amount = Math.round(v * 100) / 100; LS.set("amount", S.amount); } e.target.value = S.amount; });
 $("#lev").addEventListener("change", e => { S.lev = parseFloat(e.target.value) || 5; LS.set("lev", S.lev); });
+$("#otype").value = S.otype; $("#trail").checked = S.trail;
+$("#otype").addEventListener("change", e => { S.otype = e.target.value; LS.set("otype", S.otype); });
+$("#trail").addEventListener("change", e => { S.trail = e.target.checked; LS.set("trail", S.trail); });
+if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 poll();
 setInterval(poll, 5000);
 setInterval(() => moveCursors(true), 2600);   // cursors keep drifting between polls, like live pointers
 let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(paint, 120); });
-Object.assign(window, { cellLive, cellTf, applyCoach, recheck, pin, showChart, S, openTrade, closeTrade, toggleRoom, setStyle, setBp, ask, paperAsk });
+Object.assign(window, { partialClose, cancelOrder, setTrail, loadJr, perfSel, cellLive, cellTf, applyCoach, recheck, pin, showChart, S, openTrade, closeTrade, toggleRoom, setStyle, setBp, ask, paperAsk });

@@ -31,10 +31,12 @@ function vEl() {
       <label class="cvlab">Year <select id="cvyear" onchange="vYear(this.value)"><option value="">—</option>${years.map(y => `<option>${y}</option>`).join("")}</select></label>
       <label class="cvlab">Date <input type="date" id="cvdate" onchange="vDate(this.value)"></label>
       <button class="cvnow" onclick="vNow()">● Live</button>
+      <button class="cvind" onclick="indMenu(event)">ƒx Indicators</button>
     </div>
     <div class="cvbody"><canvas id="cvc"></canvas><div class="cvmsg" id="cvmsg"></div></div>
     <div class="cvf">
       <span class="cvsrc" id="cvsrc"></span><span class="sp"></span>
+      <button class="cval" onclick="addAlert(V.coin, V.K.length ? V.K[V.K.length - 1][4] : null)">🔔 Alert</button>
       <span class="cvamt" id="cvamt"></span>
       <button class="s" onclick="vTrade('short')">SELL</button><button class="bu" onclick="vTrade('long')">BUY</button>
     </div>`;
@@ -82,7 +84,7 @@ async function vLoad(reset, quiet) {
     const d = await vFetch(V.end, V.bars);
     const keepView = !reset && V.K.length && V.i1 >= V.K.length - 1;
     const span = V.i1 - V.i0;
-    V.K = d.candles; V.src = d.source; V.pos = d.positions || []; V.older = true; V.err = "";
+    V.K = d.candles; V.src = d.source; V.pos = d.positions || []; V.al = d.alerts || []; V.older = true; V.err = "";
     if (reset || !keepView) { V.i1 = V.K.length - 1; V.i0 = Math.max(0, V.i1 - Math.min(V.K.length - 1, vDefaultSpan())); }
     else { V.i1 = V.K.length - 1; V.i0 = Math.max(0, V.i1 - span); }
     vMsg("");
@@ -166,13 +168,14 @@ function vDraw() {
   if (K.length < 2) return;
   V.i0 = Math.max(0, Math.min(V.i0, K.length - 2)); V.i1 = Math.max(V.i0 + 1, Math.min(V.i1, K.length - 1));
   const S0 = V.i0, S1 = V.i1, n = S1 - S0 + 1, vis = K.slice(S0, S1 + 1);
-  const AXW = 64, AXH = 22, top = 10, volH = Math.max(30, h * 0.13), bot = h - AXH - volH - 6;
+  const OS = IND.oscs(), oscH = Math.max(60, h * 0.16);
+  const AXW = 64, AXH = 22, top = 10, volH = OS.length ? Math.max(24, h * 0.07) : Math.max(30, h * 0.13), bot = h - AXH - volH - 6 - OS.length * oscH;
   let mn = Math.min(...vis.map(k => k[3])), mx = Math.max(...vis.map(k => k[2]));
   const pad = (mx - mn) * 0.07 || mx * 0.01; mn -= pad; mx += pad;
   const Y = p => top + (mx - p) / (mx - mn || 1) * (bot - top);
   const cw = (w - AXW) / n, bw = Math.max(1, cw * 0.7);
   const X = i => (i - S0) * cw + cw / 2;
-  cv._v = { X, Y, cw, S0, S1, w, h, AXW, AXH, top, bot, mn, mx };
+  cv._v = { X, Y, cw, S0, S1, w, h, AXW, AXH, top, bot, mn, mx, P: yy => mx - (yy - top) / (bot - top) * (mx - mn) };
   // grid + price axis
   x.font = "11px -apple-system,Segoe UI,sans-serif"; x.textBaseline = "middle";
   const steps = 6;
@@ -197,15 +200,12 @@ function vDraw() {
   const vmax = Math.max(...vis.map(k => k[5] || 0)) || 1;
   for (let i = S0; i <= S1; i++) {
     const k = K[i], up = k[4] >= k[1], vh = (k[5] || 0) / vmax * volH;
-    x.fillStyle = up ? "#08998140" : "#f2364540"; x.fillRect(X(i) - bw / 2, h - AXH - 2 - vh, bw, vh);
+    x.fillStyle = up ? "#08998140" : "#f2364540"; x.fillRect(X(i) - bw / 2, bot + 6 + volH - vh, bw, vh);
   }
-  // EMAs over all loaded candles so they don't restart at the left edge
-  const cl = K.map(k => k[4]);
-  [[ema(cl, 9), "#2962ff"], [ema(cl, 21), "#ff9800"]].forEach(([m, col]) => {
-    x.strokeStyle = col; x.lineWidth = 1.2; x.beginPath();
-    for (let i = S0; i <= S1; i++) (i === S0 ? x.moveTo(X(i), Y(m[i])) : x.lineTo(X(i), Y(m[i])));
-    x.stroke();
-  });
+  // indicators over all loaded candles so they don't restart at the left edge
+  const ID = IND.calc(K);
+  x.save(); x.beginPath(); x.rect(0, 0, w - AXW, bot); x.clip(); IND.overlay(x, ID, S0, S1, X, Y); x.restore();
+  OS.forEach((k, j) => IND.osc(x, k, ID, S0, S1, X, 0, w - AXW, bot + 6 + volH + j * oscH, oscH, false));
   x.lineWidth = 1;
   // candles
   for (let i = S0; i <= S1; i++) {
@@ -226,9 +226,14 @@ function vDraw() {
   };
   V.pos.forEach(p => {
     const who = p.opened_by === "you" ? "YOU" : (p.opened_by || "agent");
-    tag(p.tp, "#089981", `${who} TP`); tag(p.sl, "#f23645", `${who} SL`);
-    tag(p.entry, p.side > 0 ? "#2962ff" : "#f23645", `${who} ${p.side > 0 ? "LONG" : "SHORT"}`);
+    const q = V.drag && V.drag.p.id === p.id ? Object.assign({}, p, { [V.drag.k]: V.drag.v }) : p;
+    const mine = p.opened_by === "you" ? " ⇅" : "";
+    tag(q.tp, "#089981", `${who} TP${mine}${V.drag && V.drag.p.id === p.id && V.drag.k === "tp" ? " " + fmt(q.tp) : ""}`);
+    tag(q.sl, "#f23645", `${who} SL${mine}${V.drag && V.drag.p.id === p.id && V.drag.k === "sl" ? " " + fmt(q.sl) : ""}`);
+    if (p.status === "pending") tag(p.entry, "#7c4dff", `LIMIT ${p.side > 0 ? "BUY" : "SELL"} ${fmt(p.entry)}`);
+    else tag(p.entry, p.side > 0 ? "#2962ff" : "#f23645", `${who} ${p.side > 0 ? "LONG" : "SHORT"}${p.trail ? " · trail" : ""}`);
   });
+  (V.al || []).forEach(a => tag(a.price, "#ff9800", `🔔 ${fmt(a.price)}`));
   // last price tag
   const last = K[K.length - 1], lup = last[4] >= last[1];
   if (last[4] >= mn && last[4] <= mx) {
@@ -288,25 +293,45 @@ function vGestures(cv) {
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) vPan(-e.deltaX / v.cw);
     else vZoom(e.deltaY > 0 ? 1.15 : 1 / 1.15, Math.min(1, cx / (v.w - v.AXW)));
   }, { passive: false });
-  cv.addEventListener("pointerdown", e => { if (e.pointerType === "mouse") { drag = { x: e.clientX, i0: V.i0 }; cv.setPointerCapture(e.pointerId); } });
+  const mineList = () => V.pos.filter(p => p.opened_by === "you");
+  const grab = (cx, cy) => {
+    const v = cv._v; if (!v || cx > v.w - v.AXW) return false;
+    const hit = lineHit(mineList(), v.Y, cy, 12); if (!hit) return false;
+    V.drag = { p: hit.p, k: hit.k, v: hit.p[hit.k] }; return true;
+  };
+  const dropLine = () => {
+    const d = V.drag; V.drag = null;
+    if (d && d.v !== d.p[d.k]) { d.p[d.k] = d.v; commitLine(Object.assign({ coin: V.coin }, d.p), d.k, +d.v.toPrecision(8)); }
+    vDraw();
+  };
+  cv.addEventListener("pointerdown", e => {
+    if (e.pointerType !== "mouse") return;
+    const [cx, cy] = rel(e);
+    if (grab(cx, cy)) { drag = { line: true }; cv.setPointerCapture(e.pointerId); return; }
+    drag = { x: e.clientX, i0: V.i0 }; cv.setPointerCapture(e.pointerId);
+  });
   cv.addEventListener("pointermove", e => {
     const [cx, cy] = rel(e);
+    if (drag && drag.line && V.drag && cv._v) { V.drag.v = cv._v.P(cy); vDraw(); return; }
+    if (e.pointerType === "mouse" && !drag && cv._v) cv.style.cursor = cx < cv._v.w - cv._v.AXW && lineHit(mineList(), cv._v.Y, cy, 12) ? "ns-resize" : "crosshair";
     if (drag && cv._v) { const d = Math.round((e.clientX - drag.x) / cv._v.cw); const span = V.i1 - V.i0; V.i0 = Math.max(0, Math.min(V.K.length - 1 - span, drag.i0 - d)); V.i1 = V.i0 + span; }
     if (e.pointerType === "mouse") { V.hover = idx(cx); cv._hy = cy; }
     vDraw();
   });
-  cv.addEventListener("pointerup", () => { drag = null; });
+  cv.addEventListener("pointerup", () => { if (drag && drag.line) dropLine(); drag = null; });
   cv.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") { V.hover = -1; cv._hy = null; vDraw(); } });
   // touch: one finger = pan (long-press-free crosshair on tap), two fingers = pinch zoom
   cv.addEventListener("touchstart", e => {
     if (e.touches.length === 2) {
       const [a, b] = e.touches; pinch = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), i0: V.i0, i1: V.i1 }; drag = null;
     } else if (e.touches.length === 1) {
-      const t = e.touches[0]; drag = { x: t.clientX, y: t.clientY, i0: V.i0, moved: false };
+      const t = e.touches[0], [cx, cy] = rel(t);
+      drag = grab(cx, cy) ? { line: true, touch: true } : { x: t.clientX, y: t.clientY, i0: V.i0, moved: false };
     }
   }, { passive: true });
   cv.addEventListener("touchmove", e => {
     e.preventDefault();
+    if (drag && drag.line && V.drag && cv._v && e.touches.length === 1) { V.drag.v = cv._v.P(rel(e.touches[0])[1]); vDraw(); return; }
     if (pinch && e.touches.length === 2 && cv._v) {
       const [a, b] = e.touches, d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
       const span0 = pinch.i1 - pinch.i0, ns = Math.max(15, Math.min(V.K.length - 1, Math.round(span0 * pinch.d / d)));
@@ -321,10 +346,11 @@ function vGestures(cv) {
     }
   }, { passive: false });
   cv.addEventListener("touchend", e => {
+    if (drag && drag.line) { dropLine(); drag = null; return; }
     if (drag && !drag.moved) { const [cx, cy] = rel({ clientX: drag.x, clientY: drag.y }); V.hover = V.hover === idx(cx) ? -1 : idx(cx); cv._hy = cy; vDraw(); }
     if (e.touches.length < 2) pinch = null;
     if (!e.touches.length) drag = null;
   });
 }
 
-Object.assign(window, { openChart, closeChart, vSetTf, vRange, vYear, vDate, vNow, vTrade });
+Object.assign(window, { vLoad, vDraw, openChart, closeChart, vSetTf, vRange, vYear, vDate, vNow, vTrade });

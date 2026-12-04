@@ -69,6 +69,16 @@ def index(request: Request, token: str = ""):
     return FileResponse(STATIC / "index.html")
 
 
+@app.get("/manifest.webmanifest")
+def manifest():
+    return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+def service_worker():
+    return FileResponse(STATIC / "sw.js", media_type="application/javascript", headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/api/ping")
 def ping():
     return dict(ok=True, sources=X.reachable(), watchlist=C.WATCHLIST)
@@ -112,8 +122,9 @@ async def chart(symbol: str, tf: str = "1h", end: int = 0, bars: int = 400):
     rows, src = await asyncio.to_thread(X.chart_history, coin, tf, end, bars)
     if not rows:
         raise HTTPException(404, f"אין נתוני גרף ל-{coin} בטווח הזה")
-    pos = await asyncio.to_thread(db.q, "SELECT id,side,entry,sl,tp,ts,opened_by FROM positions WHERE coin=? AND status='open'", (coin,))
-    return dict(coin=coin, tf=tf, source=src, candles=rows, positions=pos)
+    pos = await asyncio.to_thread(db.q, "SELECT id,side,entry,sl,tp,ts,opened_by,status,trail FROM positions WHERE coin=? AND status IN ('open','pending')", (coin,))
+    al = await asyncio.to_thread(db.q, "SELECT id,price,dir,note FROM alerts WHERE coin=? AND status='active'", (coin,))
+    return dict(coin=coin, tf=tf, source=src, candles=rows, positions=pos, alerts=al)
 
 
 @app.post("/api/review/{pid}")
@@ -146,16 +157,75 @@ async def analyze(symbol: str, style: str = "day"):
 
 
 @app.post("/api/room/open/{symbol}")
-async def room_open(symbol: str, side: str = "long", amount: float = 0, lev: float = 0):
+async def room_open(symbol: str, side: str = "long", amount: float = 0, lev: float = 0, limit: float = 0, trail: int = 0):
     s = 1 if side in ("long", "buy", "1") else -1
     if amount and not (1 <= amount <= 1_000_000):
         raise HTTPException(400, "סכום לא תקין")
     lev = max(1.0, min(20.0, lev)) if lev else None
-    pid = await asyncio.to_thread(R.manual_open, X.norm(symbol), s, None, None, amount or None, lev)
+    if limit < 0:
+        raise HTTPException(400, "מחיר לימיט לא תקין")
+    pid = await asyncio.to_thread(R.manual_open, X.norm(symbol), s, None, None, amount or None, lev, limit or None, bool(trail))
     if not pid:
         raise HTTPException(400, R.LAST_ERR["msg"] or "לא נפתחה עסקה")
-    asyncio.create_task(asyncio.to_thread(RV.review_and_store, pid))
-    return dict(position_id=pid, side=s)
+    if not limit:
+        asyncio.create_task(asyncio.to_thread(RV.review_and_store, pid))
+    return dict(position_id=pid, side=s, pending=bool(limit))
+
+
+@app.post("/api/room/partial/{pid}")
+async def room_partial(pid: int, frac: float = 0.5):
+    err = await asyncio.to_thread(R.partial_close, pid, frac)
+    if err:
+        raise HTTPException(400, err)
+    return dict(ok=True)
+
+
+@app.post("/api/room/cancel/{pid}")
+async def room_cancel(pid: int):
+    err = await asyncio.to_thread(R.cancel_order, pid)
+    if err:
+        raise HTTPException(400, err)
+    return dict(ok=True)
+
+
+@app.post("/api/room/trail/{pid}")
+async def room_trail(pid: int, on: int = 1):
+    rows = await asyncio.to_thread(db.q, "SELECT * FROM positions WHERE id=? AND status IN ('open','pending')", (pid,))
+    if not rows:
+        raise HTTPException(404, "העסקה לא פתוחה")
+    p = rows[0]
+    d = abs((p["last_px"] or p["entry"]) - p["sl"]) if on else None
+    await asyncio.to_thread(db.x, "UPDATE positions SET trail=? WHERE id=?", (d, pid))
+    return dict(ok=True, trail=d)
+
+
+@app.post("/api/alerts")
+async def alert_add(coin: str, price: float, note: str = ""):
+    if not price or price <= 0:
+        raise HTTPException(400, "מחיר לא תקין")
+    aid, err = await asyncio.to_thread(R.add_alert, X.norm(coin), price, note)
+    if err:
+        raise HTTPException(400, err)
+    return dict(id=aid)
+
+
+@app.delete("/api/alerts/{aid}")
+async def alert_del(aid: int):
+    await asyncio.to_thread(db.x, "UPDATE alerts SET status='deleted' WHERE id=?", (aid,))
+    return dict(ok=True)
+
+
+@app.get("/api/stats")
+async def stats():
+    return await asyncio.to_thread(R.stats)
+
+
+@app.get("/api/journal")
+async def journal(ai: int = 0):
+    ins = await asyncio.to_thread(RV.insights)
+    if ai:
+        ins["ai"] = await asyncio.to_thread(RV.journal_llm, ins)
+    return ins
 
 
 @app.post("/api/room/close/{symbol}")

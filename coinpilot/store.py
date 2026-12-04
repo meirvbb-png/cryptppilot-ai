@@ -21,8 +21,12 @@ CREATE TABLE IF NOT EXISTS actions(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, agent TEXT, verb TEXT, coin TEXT, detail TEXT, tag TEXT, pos_id INTEGER);
 CREATE INDEX IF NOT EXISTS ix_act_ts ON actions(id DESC);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS alerts(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, coin TEXT, price REAL, dir INTEGER, note TEXT, ts REAL,
+  status TEXT DEFAULT 'active', hit_ts REAL);
 """)
-    for col in ("margin REAL", "lev REAL", "review TEXT", "review_ts REAL", "review_verdict TEXT"):              # added later: user-chosen size / leverage
+    for col in ("margin REAL", "lev REAL", "review TEXT", "review_ts REAL", "review_verdict TEXT", "trail REAL",
+                "journal TEXT", "order_type TEXT", "orig_qty REAL", "coach_at_open TEXT", "placed_ts REAL"):              # added later: user-chosen size / leverage
         try:
             _con.execute("ALTER TABLE positions ADD COLUMN " + col)
         except sqlite3.OperationalError:
@@ -48,3 +52,20 @@ def get(k, default=None):
 
 def put(k, v):
     x("INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, json.dumps(v)))
+
+
+def backup(keep=48):
+    """Hourly copy of the database next to it (backups/coinpilot-YYYYmmdd-HH.db), newest `keep` kept."""
+    import time as _t
+    d = C.DB_PATH.parent / "backups"
+    d.mkdir(exist_ok=True)
+    f = d / _t.strftime("coinpilot-%Y%m%d-%H.db")
+    if f.exists():
+        return None
+    with _lock:
+        dst = _open(str(f))
+        _con.backup(dst)
+        dst.close()
+    for old in sorted(d.glob("coinpilot-*.db"))[:-keep]:
+        old.unlink()
+    return f

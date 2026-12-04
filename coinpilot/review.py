@@ -177,6 +177,9 @@ def review_and_store(pid):
     pos = rows[0]
     rv = review(pos)
     db.x("UPDATE positions SET review=?, review_ts=? WHERE id=?", (json.dumps(rv, ensure_ascii=False), rv["ts"], pid))
+    if not pos.get("coach_at_open"):
+        db.x("UPDATE positions SET coach_at_open=? WHERE id=?", (json.dumps(dict(verdict=rv["verdict"], suggest=rv["suggest"],
+             score=rv["score"], sl=pos["sl"], tp=pos["tp"]), ensure_ascii=False), pid))
     prev = pos.get("review_verdict")
     if prev != rv["verdict"]:
         db.x("UPDATE positions SET review_verdict=? WHERE id=?", (rv["verdict"], pid))
@@ -191,3 +194,139 @@ def due(max_age=300):
     now = time.time()
     return [r["id"] for r in db.q("SELECT id, review_ts FROM positions WHERE status='open' AND opened_by='you'")
             if not r["review_ts"] or now - r["review_ts"] > max_age]
+
+
+# ---------------- trading journal --------------------------------------------
+TAGS = {
+    "against_coach": "נכנסת למרות שהמאמן אמר לשקול סגירה",
+    "ignored_fix": "המאמן הציע תיקון ולא יישמת אותו",
+    "tight_stop": "סטופ צמוד מדי — נפגע מהר",
+    "fast_loss": "הפסד תוך פחות משעה",
+    "early_exit": "סגרת ידנית לפני היעד ברווח קטן",
+    "held_loser": "החזקת עסקה מפסידה עד הסטופ/פקיעה",
+    "big_risk": "סיכון גבוה מ-4% מהתיק",
+    "high_lev": "מינוף 10 ומעלה",
+    "followed_plan": "עסקה לפי התוכנית",
+}
+
+
+def _hold(sec):
+    return f"{sec/60:.0f} דק'" if sec < 3600 else f"{sec/3600:.1f} שע'" if sec < 86400 else f"{sec/86400:.1f} ימים"
+
+
+def journal(p):
+    side, entry = p["side"], p["entry"]
+    sl0 = p.get("sl0") or p["sl"]
+    r1 = abs(entry - sl0) or entry * 0.01
+    px = p.get("exit_px") or entry
+    r = side * (px - entry) / r1
+    hold = (p.get("exit_ts") or time.time()) - p["ts"]
+    co = json.loads(p["coach_at_open"]) if p.get("coach_at_open") else None
+    rv = json.loads(p["review"]) if p.get("review") else None
+    tags = []
+    if co and co.get("verdict") == "close":
+        tags.append("against_coach")
+    if co and co.get("suggest"):
+        sg = co["suggest"]
+        moved = ("sl" in sg and abs(p["sl"] - co["sl"]) > 1e-12) or ("tp" in sg and abs(p["tp"] - co["tp"]) > 1e-12)
+        if not moved:
+            tags.append("ignored_fix")
+    reason = p.get("exit_reason") or ""
+    pnl = p.get("pnl") or 0
+    if reason == "sl" and not p.get("be") and hold < 3600:
+        tags.append("fast_loss")
+    if reason == "sl" and r1 / entry < 0.006:
+        tags.append("tight_stop")
+    if reason in ("manual", "agent") and 0 < r < 0.6:
+        tags.append("early_exit")
+    if pnl < 0 and reason in ("sl", "expiry"):
+        tags.append("held_loser")
+    if rv and (rv.get("risk_pct") or 0) > 4:
+        tags.append("big_risk")
+    if (p.get("lev") or 0) >= 10:
+        tags.append("high_lev")
+    if not tags or (pnl > 0 and not any(t in tags for t in ("against_coach", "big_risk", "high_lev"))):
+        tags.append("followed_plan")
+    word = {"tp": "יעד", "sl": "סטופ", "manual": "סגירה ידנית", "agent": "סגירה ידנית", "expiry": "פקיעה",
+            "partial": "סגירה חלקית"}.get(reason, reason)
+    res = "רווח" if pnl > 0 else "הפסד" if pnl < 0 else "איזון"
+    lesson = ""
+    if "against_coach" in tags and pnl < 0:
+        lesson = "המאמן המליץ לא להיכנס — הפעם הוא צדק."
+    elif "ignored_fix" in tags and pnl < 0:
+        lesson = "שווה ליישם את התיקון שהמאמן מציע לפני שהעסקה רצה."
+    elif "fast_loss" in tags:
+        lesson = "יציאה מהירה בהפסד — אולי כניסה מוקדמת מדי או סטופ צמוד; חכה לאישור."
+    elif "early_exit" in tags:
+        lesson = "יצאת מוקדם עם רווח קטן — נסה לתת לעסקה להגיע ליעד או לסגור חצי."
+    elif pnl > 0:
+        lesson = "עסקה טובה — שמור על אותו תהליך."
+    else:
+        lesson = "הפסד בתוך התוכנית — זה חלק מהמשחק כל עוד הסיכון קטן."
+    return dict(result=res, r=round(r, 2), pnl=round(pnl, 2), hold=_hold(hold), exit=word, tags=tags,
+                tag_text=[TAGS[t] for t in tags], coach=(co or {}).get("verdict"), lesson=lesson,
+                text=f"{res} {r:+.1f}R ({pnl:+.2f}$) אחרי {_hold(hold)} · יציאה: {word}. {lesson}")
+
+
+def journal_and_store(pid):
+    rows = db.q("SELECT * FROM positions WHERE id=?", (pid,))
+    if rows:
+        j = journal(rows[0])
+        db.x("UPDATE positions SET journal=? WHERE id=?", (json.dumps(j, ensure_ascii=False), pid))
+        return j
+
+
+def insights():
+    """Patterns across your closed trades: which mistakes repeat and what they cost you."""
+    rows = db.q("SELECT * FROM positions WHERE status='closed' AND opened_by IN ('you','you-part') ORDER BY exit_ts DESC LIMIT 300")
+    for p in rows:
+        if not p.get("journal"):
+            journal_and_store(p["id"])
+    rows = db.q("SELECT * FROM positions WHERE status='closed' AND opened_by IN ('you','you-part') ORDER BY exit_ts DESC LIMIT 300")
+    notes, agg = [], {}
+    for p in rows:
+        j = json.loads(p["journal"]) if p.get("journal") else journal(p)
+        notes.append(dict(id=p["id"], coin=p["coin"], side=p["side"], ts=p["ts"], exit_ts=p["exit_ts"], **j))
+        for t in j["tags"]:
+            a = agg.setdefault(t, dict(tag=t, text=TAGS[t], n=0, pnl=0.0, wins=0))
+            a["n"] += 1; a["pnl"] += j["pnl"]; a["wins"] += j["pnl"] > 0
+    pats = sorted(agg.values(), key=lambda a: a["pnl"])
+    tips = []
+    for a in pats:
+        if a["tag"] == "followed_plan" or a["n"] < 2 or a["pnl"] >= 0:
+            continue
+        tips.append(f"{a['text']} — קרה {a['n']} פעמים ועלה לך {a['pnl']:.2f}$")
+    fp = agg.get("followed_plan")
+    if fp and fp["n"] >= 2:
+        tips.append(f"כשעבדת לפי התוכנית: {fp['n']} עסקאות, {fp['pnl']:+.2f}$")
+    longs = [n for n in notes if n["side"] > 0]; shorts = [n for n in notes if n["side"] < 0]
+    if len(longs) >= 3 and len(shorts) >= 3:
+        lp, sp = sum(n["pnl"] for n in longs), sum(n["pnl"] for n in shorts)
+        tips.append(f"לונגים: {lp:+.2f}$ ב-{len(longs)} עסקאות · שורטים: {sp:+.2f}$ ב-{len(shorts)}")
+    for a in pats:
+        a["pnl"] = round(a["pnl"], 2)
+    return dict(notes=notes[:60], patterns=pats, tips=tips, n=len(notes))
+
+
+def journal_llm(ins):
+    if not NEWS.enabled() or not ins["notes"]:
+        return None
+    facts = dict(patterns=[dict(mistake=a["text"], times=a["n"], pnl=a["pnl"]) for a in ins["patterns"]],
+                 last=[n["text"] for n in ins["notes"][:15]])
+    base = os.environ.get("CP_LLM_BASE", "https://api.openai.com/v1").rstrip("/")
+    model = os.environ.get("CP_LLM_MODEL", "gpt-4o-mini")
+    payload = {"model": model, "temperature": 0.3, "max_tokens": 700, "messages": [
+        {"role": "system", "content": "You are a trading coach reading a trader's demo journal. Using ONLY the facts, "
+         "write in Hebrew 3 short bullet points: the most costly repeating mistake, what works, and one concrete rule "
+         "for next week. Plain text, lines starting with '• '."},
+        {"role": "user", "content": json.dumps(facts, ensure_ascii=False)}]}
+    if "gpt-oss" in model or "qwen3" in model:
+        payload["reasoning_effort"] = "low"
+    try:
+        req = urllib.request.Request(base + "/chat/completions", data=json.dumps(payload).encode(), headers={
+            "Authorization": "Bearer " + os.environ.get("CP_LLM_KEY", ""), "Content-Type": "application/json",
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"})
+        r = json.loads(urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "ignore"))
+        return (r["choices"][0]["message"]["content"] or "").strip()[:900] or None
+    except Exception:
+        return None

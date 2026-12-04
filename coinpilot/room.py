@@ -33,10 +33,11 @@ def start_balance():
 
 
 def account():
-    closed = db.q("SELECT COALESCE(SUM(pnl),0) s, COUNT(*) n, COALESCE(SUM(pnl>0),0) w FROM positions WHERE status!='open'")[0]
+    closed = db.q("SELECT COALESCE(SUM(pnl),0) s, COUNT(*) n, COALESCE(SUM(pnl>0),0) w FROM positions WHERE status='closed'")[0]
     opn = db.q("SELECT * FROM positions WHERE status='open'")
+    pend = db.q("SELECT * FROM positions WHERE status='pending'")
     upnl = sum(t["side"] * t["qty"] * ((t["last_px"] or t["entry"]) - t["entry"]) for t in opn)
-    used = sum((t.get("margin") or t["notional"] / LEV) for t in opn)
+    used = sum((t.get("margin") or t["notional"] / LEV) for t in opn + pend)
     bal = start_balance() + (closed["s"] or 0)
     n = closed["n"] or 0
     return dict(start=start_balance(), balance=round(bal, 2), equity=round(bal + upnl, 2), upnl=round(upnl, 2),
@@ -75,8 +76,9 @@ def open_position(coin, v, opened_by="entry", now=None):
     now = now or time.time()
     acc = account()
     mine = opened_by == "you"
-    n = db.q("SELECT COUNT(*) n FROM positions WHERE status='open' AND " + ("opened_by='you'" if mine else "COALESCE(opened_by,'')!='you'"))[0]["n"]
-    if db.q("SELECT id FROM positions WHERE coin=? AND status='open' AND " + ("opened_by='you'" if mine else "COALESCE(opened_by,'')!='you'"), (coin,)):
+    who = "opened_by='you'" if mine else "COALESCE(opened_by,'')!='you'"
+    n = db.q("SELECT COUNT(*) n FROM positions WHERE status IN ('open','pending') AND " + who)[0]["n"]
+    if db.q("SELECT id FROM positions WHERE coin=? AND status IN ('open','pending') AND " + who, (coin,)):
         LAST_ERR["msg"] = f"כבר יש פוזיציה פתוחה על {coin} — סגור אותה (✕) קודם"
         return None
     if n >= (MAX_MINE if mine else MAX_OPEN):
@@ -103,17 +105,24 @@ def open_position(coin, v, opened_by="entry", now=None):
         return None
     qty = notional / price
     risk_usd = qty * abs(price - sl)
-    fee = notional * (C.FEES["futures"]["taker"] + C.SLIP)
-    pid = db.x("""INSERT INTO positions(coin,symbol,side,style,entry,sl,sl0,tp,qty,notional,risk_usd,ts,expires,fees,last_px,last_check,opened_by,margin,lev)
-                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+    limit = bool(v.get("limit"))
+    fee = 0.0 if limit else notional * (C.FEES["futures"]["taker"] + C.SLIP)
+    trail = abs(price - sl) if v.get("trail") else None
+    pid = db.x("""INSERT INTO positions(coin,symbol,side,style,entry,sl,sl0,tp,qty,notional,risk_usd,ts,expires,fees,last_px,
+                  last_check,opened_by,margin,lev,status,order_type,trail,orig_qty,placed_ts,coach_at_open)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                (coin, v["symbol"], side, v.get("style", "day"), price, sl, sl, tp, qty, notional, risk_usd, now,
-                now + v.get("exp_h", 72) * 3600, fee, price, now, opened_by, margin, lev))
-    _log(opened_by, "לחץ BUY" if side > 0 else "לחץ SELL", coin,
-         ("לונג" if side > 0 else "שורט") + f" @ {price:.6g}", "", pid)
+                now + (24 * 3600 if limit else v.get("exp_h", 72) * 3600), fee, v.get("mkt") or price, now, opened_by,
+                margin, lev, "pending" if limit else "open", "limit" if limit else "market", trail, qty, now, None))
+    if limit:
+        _log(opened_by, "הגדיר לימיט", coin, ("BUY" if side > 0 else "SELL") + f" @ {price:.6g}", "", pid)
+    else:
+        _log(opened_by, "לחץ BUY" if side > 0 else "לחץ SELL", coin,
+             ("לונג" if side > 0 else "שורט") + f" @ {price:.6g}", "", pid)
     return pid
 
 
-def manual_open(coin, side, style=None, now=None, amount=None, lev=None):
+def manual_open(coin, side, style=None, now=None, amount=None, lev=None, limit=None, trail=False):
     """Open a demo trade by hand (the BUY/SELL button on a chart). SL/TP from current ATR."""
     style = style or db.get("style", C.DEFAULT_STYLE)
     st = AG.STYLES.get(style, AG.STYLES["day"])
@@ -127,9 +136,15 @@ def manual_open(coin, side, style=None, now=None, amount=None, lev=None):
     atr = float(AG.atr(df).iloc[-1]) if df is not None and len(df) > 20 else price * 0.01
     sl_d = max(st["atr"] * atr, 0.004 * price)
     tp_d = (st["tp"] + 0.3) * sl_d
+    mkt = float(price)
+    if limit:                                              # limit order: levels are measured from the limit price
+        if side > 0 and limit >= price or side < 0 and limit <= price:
+            LAST_ERR["msg"] = "מחיר לימיט ל-BUY חייב להיות מתחת למחיר הנוכחי, ול-SELL מעליו (אחרת זו פקודת שוק)"
+            return None
+        price = float(limit)
     v = dict(symbol=coin + "USDT", side=side, entry=float(price), sl=float(price - side * sl_d),
              tp=float(price + side * tp_d), rr=round(tp_d / sl_d, 2), style=style, exp_h=st["exp_h"],
-             amount=amount, lev=lev)
+             amount=amount, lev=lev, limit=bool(limit), trail=trail, mkt=mkt)
     return open_position(coin, v, "you", now)
 
 
@@ -142,23 +157,134 @@ def close_position(pos, px, reason, now):
     db.x("UPDATE positions SET status='closed', exit_px=?, exit_ts=?, exit_reason=?, fees=?, pnl=?, last_px=? WHERE id=?",
          (px, now, reason, fees, pnl, px, pos["id"]))
     tag = {"tp": "TP", "sl": "SL", "stall": "", "expired": ""}.get(reason, "")
-    detail = {"tp": "לקח רווח", "sl": "נעצר", "stall": "המומנטום נעצר", "expired": "פג תוקף", "manual": "נסגר ידנית"}.get(reason, reason)
+    detail = {"tp": "לקח רווח", "sl": "נעצר", "stall": "המומנטום נעצר", "expired": "פג תוקף", "manual": "נסגר ידנית", "partial": "סגירה חלקית"}.get(reason, reason)
     _log("exit", "סגר", pos["coin"], detail + f" · {'+' if pnl>=0 else ''}{pnl:.2f}$", tag, pos["id"])
+    if (pos.get("opened_by") or "").startswith("you"):
+        try:
+            from . import review as RV
+            RV.journal_and_store(pos["id"])
+        except Exception:
+            pass
     return pnl
+
+
+def partial_close(pid, frac=0.5, now=None):
+    """Close part of an open trade at the last price: a closed slice is booked, the rest stays open."""
+    now = now or time.time()
+    rows = db.q("SELECT * FROM positions WHERE id=? AND status='open'", (pid,))
+    if not rows:
+        return "העסקה לא פתוחה"
+    p = rows[0]; frac = max(0.05, min(0.95, float(frac)))
+    px = p["last_px"] or p["entry"]
+    part = dict(p)
+    for k in ("qty", "notional", "risk_usd", "fees", "margin"):
+        part[k] = (p.get(k) or 0) * frac
+    cols = [k for k in p.keys() if k != "id"]
+    part_id = db.x(f"INSERT INTO positions({','.join(cols)}) VALUES({','.join('?' * len(cols))})", [part[k] for k in cols])
+    keep = 1 - frac
+    db.x("UPDATE positions SET qty=qty*?, notional=notional*?, risk_usd=risk_usd*?, fees=fees*?, margin=margin*? WHERE id=?",
+         (keep, keep, keep, keep, keep, pid))
+    part["id"] = part_id
+    part["opened_by"] = "you-part" if p.get("opened_by") == "you" else p.get("opened_by")
+    db.x("UPDATE positions SET opened_by=? WHERE id=?", (part["opened_by"], part_id))
+    pnl = close_position(part, px, "partial", now)
+    return None
+
+
+def cancel_order(pid):
+    rows = db.q("SELECT * FROM positions WHERE id=? AND status='pending'", (pid,))
+    if not rows:
+        return "אין פקודה ממתינה כזו"
+    db.x("UPDATE positions SET status='cancelled', exit_ts=?, exit_reason='cancelled', pnl=0 WHERE id=?", (time.time(), pid))
+    _log("you", "ביטל לימיט", rows[0]["coin"], "", "", pid)
+    return None
+
+
+# ---------------- price alerts ----------------------------------------------
+def add_alert(coin, price, note=""):
+    ctx = X.context(coin); now_px = ctx.get("price")
+    if not now_px:
+        return None, "אין מחיר חי למטבע"
+    d = 1 if price > now_px else -1
+    aid = db.x("INSERT INTO alerts(coin,price,dir,note,ts) VALUES(?,?,?,?,?)", (coin, float(price), d, note[:80], time.time()))
+    return aid, None
+
+
+def _check_alerts(now):
+    for a in db.q("SELECT * FROM alerts WHERE status='active'"):
+        try:
+            bars = X.minute_bars(a["coin"], (max(a["ts"], now - 600) - 60) * 1000)
+            if bars is None or not len(bars):
+                continue
+            hit = (bars[:, 2].max() >= a["price"]) if a["dir"] > 0 else (bars[:, 3].min() <= a["price"])
+            if hit:
+                db.x("UPDATE alerts SET status='hit', hit_ts=? WHERE id=?", (now, a["id"]))
+                _log("alert", "התראת מחיר", a["coin"], f"{'עלה מעל' if a['dir'] > 0 else 'ירד מתחת'} {a['price']:.6g}", "", None)
+        except Exception:
+            pass
+
+
+def _fill_pending(now):
+    for o in db.q("SELECT * FROM positions WHERE status='pending'"):
+        try:
+            if now >= o["expires"]:
+                db.x("UPDATE positions SET status='cancelled', exit_ts=?, exit_reason='expired', pnl=0 WHERE id=?", (now, o["id"]))
+                _log("you", "לימיט פג", o["coin"], "", "", o["id"])
+                continue
+            bars = X.minute_bars(o["coin"], ((o["last_check"] or o["ts"]) - 60) * 1000)
+            if bars is None or not len(bars):
+                continue
+            hit = [b for b in bars if (b[3] <= o["entry"] if o["side"] > 0 else b[2] >= o["entry"])]
+            db.x("UPDATE positions SET last_px=?, last_check=? WHERE id=?", (float(bars[-1][4]), now, o["id"]))
+            if hit:
+                t = hit[0][0] / 1000
+                fee = o["notional"] * C.FEES["futures"]["maker"]
+                db.x("UPDATE positions SET status='open', ts=?, last_check=?, fees=?, expires=? WHERE id=?",
+                     (t, t, fee, t + 72 * 3600, o["id"]))
+                _log("you", "לימיט מולא", o["coin"], ("BUY" if o["side"] > 0 else "SELL") + f" @ {o['entry']:.6g}", "", o["id"])
+                try:
+                    from . import review as RV
+                    db.x("UPDATE positions SET review_ts=0 WHERE id=?", (o["id"],))
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+
+def _trail(pos, bars):
+    """Trailing stop: keep the stop `trail` away from the best price since entry; it only ever tightens."""
+    if not pos.get("trail"):
+        return pos
+    side, d = pos["side"], pos["trail"]
+    best = float(bars[:, 2].max()) if side > 0 else float(bars[:, 3].min())
+    new = best - side * d
+    if side > 0 and new > pos["sl"] + 1e-12 or side < 0 and new < pos["sl"] - 1e-12:
+        db.x("UPDATE positions SET sl=? WHERE id=?", (new, pos["id"]))
+        if abs(new - pos["sl"]) > d * 0.25:
+            _log("risk", "סטופ נגרר", pos["coin"], f"{pos['sl']:.6g} → {new:.6g}", "", pos["id"])
+        pos = dict(pos, sl=new)
+    return pos
 
 
 def track(now=None):
     now = now or time.time()
+    _fill_pending(now)
+    _check_alerts(now)
+    try:
+        db.backup()
+    except Exception:
+        pass
     for pos in db.q("SELECT * FROM positions WHERE status='open'"):
         try:
             bars = X.minute_bars(pos["coin"], ((pos["last_check"] or pos["ts"]) - 120) * 1000)
             if bars is None or not len(bars):
                 continue
+            pos = _trail(pos, bars)
             res, best = _walk(pos, bars, now)
             last = float(bars[-1][4])
             db.x("UPDATE positions SET last_px=?, last_check=?, best_r=? WHERE id=?", (last, now, best, pos["id"]))
             # Risk: trail the stop to break-even once the trade is +1R in profit
-            if not pos["be"] and best >= 1.0 and res is None:
+            if not pos["be"] and not pos.get("trail") and best >= 1.0 and res is None:
                 db.x("UPDATE positions SET sl=?, be=1 WHERE id=?", (pos["entry"], pos["id"]))
                 _log("risk", "גרר סטופ לכניסה", pos["coin"], "הגן על הרווח", "", pos["id"])
             if res:
@@ -178,16 +304,19 @@ def _coach():
 
 
 def adjust(pid, sl=None, tp=None):
-    rows = db.q("SELECT * FROM positions WHERE id=? AND status='open'", (pid,))
+    rows = db.q("SELECT * FROM positions WHERE id=? AND status IN ('open','pending')", (pid,))
     if not rows:
         return "העסקה לא פתוחה"
-    p = rows[0]; px = p["last_px"] or p["entry"]; side = p["side"]
+    p = rows[0]; side = p["side"]
+    px = p["entry"] if p["status"] == "pending" else (p["last_px"] or p["entry"])
     if sl is not None and not (side > 0 and sl < px or side < 0 and sl > px):
         return "הסטופ חייב להיות " + ("מתחת" if side > 0 else "מעל") + " למחיר הנוכחי"
     if tp is not None and not (side > 0 and tp > px or side < 0 and tp < px):
         return "היעד חייב להיות " + ("מעל" if side > 0 else "מתחת") + " למחיר הנוכחי"
     if sl is not None:
         db.x("UPDATE positions SET sl=?, be=? WHERE id=?", (sl, int(abs(sl - p["entry"]) < 1e-12), pid))
+        if p.get("trail"):
+            db.x("UPDATE positions SET trail=? WHERE id=?", (abs(px - sl), pid))
     if tp is not None:
         db.x("UPDATE positions SET tp=? WHERE id=?", (tp, pid))
     _log("you", "עדכן עסקה", p["coin"], " · ".join(x for x in (f"SL {sl:.6g}" if sl else "", f"TP {tp:.6g}" if tp else "") if x), "", pid)
@@ -302,12 +431,13 @@ def snapshot(style=None):
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=8) as ex:          # 18+ coins: fetch them side by side, not one by one
         cards = list(ex.map(lambda c: _coin_card(c, style), C.WATCHLIST + extra))
-    acts = db.q("SELECT * FROM actions ORDER BY id DESC LIMIT 40")
+    acts = db.q("""SELECT a.*, p.opened_by owner FROM actions a LEFT JOIN positions p ON p.id=a.pos_id
+                   ORDER BY a.id DESC LIMIT 40""")
     return dict(running=db.get("running", False), style=style, watchlist=C.WATCHLIST,
                 account=account(), fng=fg, agents=_agent_statuses(cards, fg), coins=cards,
                 actions=[dict(id=a["id"], ts=a["ts"], agent=a["agent"], verb=a["verb"], coin=a["coin"],
-                              detail=a["detail"], tag=a["tag"]) for a in acts],
-                positions=_positions(), history=_history(), totals=_totals(),
+                              detail=a["detail"], tag=a["tag"], mine=(a.get("owner") or "").startswith("you") or a["agent"] in ("you", "alert", "coach")) for a in acts],
+                positions=_positions(), history=_history(), totals=_totals(), pending=_pending(), alerts=_alerts(),
                 llm=(os.environ.get("CP_LLM_MODEL", "gpt-4o-mini") if NEWS.enabled() else None))
 
 
@@ -320,19 +450,34 @@ def _positions():
                         last=last, upnl=round(p["side"] * p["qty"] * (last - p["entry"]), 2),
                         fees=round(p["fees"] or 0, 4), agent=p["opened_by"] or "entry", ts=p["ts"],
                         margin=round(p.get("margin") or p["notional"] / LEV, 2), lev=p.get("lev") or LEV,
-                        review=json.loads(p["review"]) if p.get("review") else None))
+                        review=json.loads(p["review"]) if p.get("review") else None, trail=p.get("trail"),
+                        order=p.get("order_type") or "market"))
     return out
+
+
+def _pending():
+    return [dict(id=p["id"], coin=p["coin"], side=p["side"], price=p["entry"], sl=p["sl"], tp=p["tp"], qty=p["qty"],
+                 margin=round(p.get("margin") or 0, 2), lev=p.get("lev"), ts=p["ts"], expires=p["expires"],
+                 last=p["last_px"], trail=p.get("trail"))
+            for p in db.q("SELECT * FROM positions WHERE status='pending' ORDER BY id")]
+
+
+def _alerts():
+    return [dict(id=a["id"], coin=a["coin"], price=a["price"], dir=a["dir"], note=a["note"], status=a["status"],
+                 ts=a["ts"], hit_ts=a["hit_ts"])
+            for a in db.q("SELECT * FROM alerts WHERE status='active' OR hit_ts>? ORDER BY id DESC LIMIT 40", (time.time() - 86400,))]
 
 
 def _history(n=60):
     return [dict(id=p["id"], coin=p["coin"], side=p["side"], qty=p["qty"], entry=p["entry"], exit=p["exit_px"],
                  pnl=round(p["pnl"] or 0, 2), fees=round(p["fees"] or 0, 4), reason=p["exit_reason"],
-                 ts=p["ts"], exit_ts=p["exit_ts"], agent=p["opened_by"] or "entry")
-            for p in db.q("SELECT * FROM positions WHERE status!='open' ORDER BY exit_ts DESC LIMIT ?", (n,))]
+                 ts=p["ts"], exit_ts=p["exit_ts"], agent=p["opened_by"] or "entry", margin=p.get("margin"), lev=p.get("lev"),
+                 journal=json.loads(p["journal"]) if p.get("journal") else None)
+            for p in db.q("SELECT * FROM positions WHERE status='closed' ORDER BY exit_ts DESC LIMIT ?", (n,))]
 
 
 def _totals():
-    r = db.q("SELECT COUNT(*) n, COALESCE(SUM(pnl),0) pnl, COALESCE(SUM(fees),0) fees FROM positions WHERE status!='open'")[0]
+    r = db.q("SELECT COUNT(*) n, COALESCE(SUM(pnl),0) pnl, COALESCE(SUM(fees),0) fees FROM positions WHERE status='closed'")[0]
     o = db.q("SELECT COUNT(*) n, COALESCE(SUM(fees),0) fees FROM positions WHERE status='open'")[0]
     return dict(trades=(r["n"] or 0) + (o["n"] or 0), realized=round(r["pnl"] or 0, 2),
                 fees=round((r["fees"] or 0) + (o["fees"] or 0), 2))
@@ -349,4 +494,49 @@ def set_style(style):
 
 
 def reset(balance=1000.0):
-    db.x("DELETE FROM positions"); db.x("DELETE FROM actions"); db.put("start_balance", float(balance)); _verdicts.clear()
+    db.x("DELETE FROM positions"); db.x("DELETE FROM actions"); db.x("DELETE FROM alerts")
+    db.put("start_balance", float(balance)); _verdicts.clear()
+
+
+
+# ---------------- performance ----------------------------------------------
+def _grp(rows):
+    n = len(rows); wins = [r for r in rows if (r["pnl"] or 0) > 0]
+    pnl = sum(r["pnl"] or 0 for r in rows)
+    eq = peak = dd = 0.0
+    for r in rows:
+        eq += r["pnl"] or 0; peak = max(peak, eq); dd = max(dd, peak - eq)
+    rs = []
+    for r in rows:
+        d = abs(r["entry"] - (r["sl0"] or r["sl"]))
+        if d and r.get("exit_px"):
+            rs.append(r["side"] * (r["exit_px"] - r["entry"]) / d)
+    gw = sum(r["pnl"] for r in wins); gl = -sum(r["pnl"] or 0 for r in rows if (r["pnl"] or 0) < 0)
+    return dict(n=n, wins=len(wins), win=round(100 * len(wins) / n, 1) if n else 0, pnl=round(pnl, 2),
+                avg_r=round(sum(rs) / len(rs), 2) if rs else 0, max_dd=round(dd, 2),
+                pf=round(gw / gl, 2) if gl else None,
+                best=round(max((r["pnl"] or 0) for r in rows), 2) if n else 0,
+                worst=round(min((r["pnl"] or 0) for r in rows), 2) if n else 0)
+
+
+def stats():
+    rows = db.q("SELECT * FROM positions WHERE status='closed' ORDER BY exit_ts")
+    start = start_balance()
+    curve, eq, peak, dd_pct = [], float(start), float(start), 0.0
+    for r in rows:
+        eq += r["pnl"] or 0; peak = max(peak, eq); dd_pct = max(dd_pct, (peak - eq) / peak * 100 if peak else 0)
+        curve.append([r["exit_ts"], round(eq, 2)])
+    def owner(r):
+        o = r.get("opened_by") or "entry"
+        return "you" if o.startswith("you") else "agents"
+    by_owner, by_coin, by_agent = {}, {}, {}
+    for r in rows:
+        by_owner.setdefault(owner(r), []).append(r)
+        by_coin.setdefault(r["coin"], []).append(r)
+        if owner(r) != "you":
+            by_agent.setdefault(r.get("opened_by") or "entry", []).append(r)
+    allg = _grp(rows); allg["max_dd_pct"] = round(dd_pct, 1)
+    return dict(start=start, all=allg, curve=curve,
+                owners={k: _grp(v) for k, v in by_owner.items()},
+                agents={k: _grp(v) for k, v in by_agent.items()},
+                coins=sorted(({"coin": k, **_grp(v)} for k, v in by_coin.items()), key=lambda x: -x["pnl"]))

@@ -6,6 +6,13 @@ ROOT = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("CP_DATA_DIR", ROOT.parent / "coinpilot_data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "coinpilot.db"
+# moved off /tmp (can be wiped on a server reboot): carry the old portfolio over once
+_OLD = os.environ.get("CP_OLD_DATA_DIR", "")
+if _OLD and not DB_PATH.exists() and (Path(_OLD) / "coinpilot.db").exists():
+    import shutil
+    shutil.copy2(Path(_OLD) / "coinpilot.db", DB_PATH)
+    if (Path(_OLD) / "token.txt").exists() and not (DATA_DIR / "token.txt").exists():
+        shutil.copy2(Path(_OLD) / "token.txt", DATA_DIR / "token.txt")
 HOST = os.environ.get("CP_HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", os.environ.get("CP_PORT", "8300")))
 
@@ -21,8 +28,7 @@ WATCHLIST = [s.strip().upper() for s in os.environ.get(
 DEFAULT_STYLE = os.environ.get("CP_STYLE", "day")
 
 # 24/7 auto-scanner: start the room trading on boot without anyone pressing "start".
-# The demo storage is ephemeral (/tmp on the cloud), so the running flag resets on every
-# restart — this turns it back on automatically. Set CP_AUTORUN=0 to boot paused.
+# Set CP_AUTORUN=0 to boot paused.
 AUTORUN = os.environ.get("CP_AUTORUN", "1").strip().lower() not in ("0", "false", "no", "off", "")
 
 
