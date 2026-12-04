@@ -1,7 +1,7 @@
 "use strict";
 const $ = s => document.querySelector(s);
 const app = $("#app");
-const S = { tab: "room", style: "day", snap: null, az: null, azCoin: "", azStyle: "day", seen: new Set() };
+const S = { tab: "room", style: "day", snap: null, az: null, azCoin: "", azStyle: "day", busy: {} };
 
 async function api(path, opt) {
   const r = await fetch(path, Object.assign({ headers: { "content-type": "application/json" } }, opt));
@@ -20,35 +20,52 @@ const STYLES = [["scalp", "⚡ סקאלפ"], ["day", "📅 יומי"], ["swing",
 const AGCOLOR = { entry: "#3b82f6", scalper: "#a855f7", hedge: "#06b6d4", risk: "#f59e0b", exit: "#22c55e", news: "#eab308" };
 const AGHE = { entry: "כניסה", scalper: "סקאלפר", hedge: "גידור", risk: "סיכון", exit: "יציאה", news: "חדשות" };
 
-/* ---------- candlestick canvas ---------- */
-function drawChart(cv, candles, v, pos) {
+/* ---------- candlestick canvas (stores price→y scale for the floating pins) ---------- */
+function drawChart(cv, c) {
+  const candles = c.candles, v = c.action === "trade" ? c : null, pos = c.position;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const w = cv.clientWidth, h = cv.clientHeight;
   cv.width = w * dpr; cv.height = h * dpr;
   const x = cv.getContext("2d"); x.scale(dpr, dpr); x.clearRect(0, 0, w, h);
-  if (!candles || candles.length < 2) { x.fillStyle = "#5a6782"; x.font = "12px sans-serif"; x.fillText("טוען נתונים…", 10, h / 2); return; }
-  const cl = candles.map(c => c[4]), hi = candles.map(c => c[2]), lo = candles.map(c => c[3]);
+  if (!candles || candles.length < 2) { x.fillStyle = "#5a6782"; x.font = "12px sans-serif"; x.fillText("טוען…", 10, h / 2); return; }
+  const hi = candles.map(k => k[2]), lo = candles.map(k => k[3]);
   let mn = Math.min(...lo), mx = Math.max(...hi);
   [v && v.entry, v && v.sl, v && v.tp, pos && pos.entry, pos && pos.sl, pos && pos.tp].forEach(p => { if (p) { mn = Math.min(mn, p); mx = Math.max(mx, p); } });
-  const pad = (mx - mn) * 0.08 || mx * 0.01; mn -= pad; mx += pad;
-  const Y = p => h - 6 - (p - mn) / (mx - mn || 1) * (h - 12);
-  const n = candles.length, bw = Math.max(1.5, (w - 8) / n * 0.64), step = (w - 8) / n;
-  // EMA20
-  let k = 2 / 21, e = cl[0]; const ema = cl.map(c => (e = c * k + e * (1 - k)));
-  x.strokeStyle = "#f59e0b88"; x.lineWidth = 1; x.beginPath();
+  const pad = (mx - mn) * 0.1 || mx * 0.01; mn -= pad; mx += pad;
+  const Y = p => h - 5 - (p - mn) / (mx - mn || 1) * (h - 10);
+  cv._scale = { Y, h, w };
+  const n = candles.length, step = (w - 8) / n, bw = Math.max(1.5, step * 0.62);
+  let k = 2 / 21, e = candles[0][4]; const ema = candles.map(z => (e = z[4] * k + e * (1 - k)));
+  x.strokeStyle = "#f59e0b80"; x.lineWidth = 1; x.beginPath();
   ema.forEach((p, i) => { const px = 4 + i * step + step / 2; i ? x.lineTo(px, Y(p)) : x.moveTo(px, Y(p)); }); x.stroke();
-  // candles
-  candles.forEach((c, i) => {
-    const px = 4 + i * step + step / 2, up = c[4] >= c[1], col = up ? "#22c55e" : "#ef4444";
+  candles.forEach((z, i) => {
+    const px = 4 + i * step + step / 2, up = z[4] >= z[1], col = up ? "#26d07c" : "#f2495c";
     x.strokeStyle = col; x.fillStyle = col; x.lineWidth = 1;
-    x.beginPath(); x.moveTo(px, Y(c[2])); x.lineTo(px, Y(c[3])); x.stroke();
-    const yo = Y(c[1]), yc = Y(c[4]); x.globalAlpha = up ? .9 : .8;
-    x.fillRect(px - bw / 2, Math.min(yo, yc), bw, Math.max(1, Math.abs(yc - yo))); x.globalAlpha = 1;
+    x.beginPath(); x.moveTo(px, Y(z[2])); x.lineTo(px, Y(z[3])); x.stroke();
+    const yo = Y(z[1]), yc = Y(z[4]);
+    x.fillRect(px - bw / 2, Math.min(yo, yc), bw, Math.max(1, Math.abs(yc - yo)));
   });
-  // level line helper
-  const line = (p, col, dash) => { if (!p) return; x.strokeStyle = col; x.setLineDash(dash || []); x.lineWidth = 1; x.beginPath(); x.moveTo(0, Y(p)); x.lineTo(w, Y(p)); x.stroke(); x.setLineDash([]); };
-  const lv = pos || (v && v.action === "trade" ? v : null);
-  if (lv) { line(lv.entry, "#93c5fd", [4, 3]); line(lv.sl, "#ef4444", [2, 3]); line(lv.tp, "#22c55e", [2, 3]); }
+  const lv = pos || v;
+  const line = (p, col, dash) => { if (!p) return; x.strokeStyle = col; x.setLineDash(dash); x.lineWidth = 1; x.beginPath(); x.moveTo(0, Y(p)); x.lineTo(w, Y(p)); x.stroke(); x.setLineDash([]); };
+  if (lv) { line(lv.entry, "#93c5fd", [4, 3]); line(lv.sl, "#f2495c", [2, 3]); line(lv.tp, "#26d07c", [2, 3]); }
+}
+
+/* floating agent "cursor" pills pinned on the chart at their price level */
+function placePins(cv, c) {
+  const box = cv.parentElement.querySelector(".pins"); if (!box || !cv._scale) return;
+  const { Y, h } = cv._scale; const pins = [];
+  const add = (p, cls, label, side) => { if (p == null) return; const y = Math.max(8, Math.min(h - 10, Y(p))); pins.push(`<span class="pin ${cls}" style="top:${y}px;${side}">${label}</span>`); };
+  const t = c.action === "trade", pos = c.position;
+  if (pos) {
+    add(pos.tp, "t", "🎁 יעד", "inset-inline-start:4px");
+    add(pos.sl, "s", "📏 סטופ" + (pos.be ? "·כניסה" : ""), "inset-inline-start:4px");
+    add(pos.entry, "e", (pos.side > 0 ? "🎯 לונג" : "🎯 שורט"), "inset-inline-end:4px");
+  } else if (t) {
+    add(c.tp, "t", "🎁 TP", "inset-inline-start:4px");
+    add(c.sl, "s", "📏 SL", "inset-inline-start:4px");
+    add(c.entry, "e", (c.side > 0 ? "🎯 כניסה▲" : "🎯 כניסה▼"), "inset-inline-end:4px");
+  }
+  box.innerHTML = pins.join("");
 }
 
 /* ---------- views ---------- */
@@ -56,9 +73,8 @@ function topbar() {
   const s = S.snap, acc = s && s.account, running = s && s.running;
   const eqUp = acc && acc.equity >= acc.start;
   return `<div class="top">
-    <div class="logo">🛰️ <b>CoinPilot</b></div>
-    <div class="eq"><div class="tiny muted">הון דמו</div>
-      <div class="v num ${eqUp ? "up" : "down"}">${acc ? usd(acc.equity) : "—"}</div></div>
+    <div class="logo">🛰️ <b>CoinPilot</b> <span class="run ${running ? "on" : ""}">${running ? "● RUNNING · 6 סוכנים" : "○ בהשהיה"}</span></div>
+    <div class="eq"><div class="tiny muted">הון דמו</div><div class="v num ${eqUp ? "up" : "down"}">${acc ? usd(acc.equity) : "—"}</div></div>
     <button class="btn ${running ? "stop" : "go"}" onclick="toggleRoom()">${running ? "■ עצור" : "▶ הפעל"}</button>
   </div>
   <div class="tabs">
@@ -66,60 +82,76 @@ function topbar() {
   </div>`;
 }
 
-function agentCard(a) {
-  return `<div class="agent ${a.live ? "live" : ""}" style="--ac:${a.color}">
-    <div class="glow"></div><div class="ld"></div>
-    <div class="nm"><span class="em">${a.emoji}</span>${esc(a.he)}</div>
-    <div class="stt">${esc(a.status)}</div></div>`;
+function agentChip(a) {
+  return `<div class="agc ${a.live ? "live" : ""}" style="--ac:${a.color}">
+    <span class="dot2"></span><span class="em">${a.emoji}</span>
+    <span class="nm">${esc(a.he)}</span><span class="stt">${esc(a.status)}</span></div>`;
 }
 
 function coinCard(c) {
   const t = c.action === "trade", side = c.side > 0;
-  const badge = t ? (side ? `<span class="badge l">▲ לונג</span>` : `<span class="badge s">▼ שורט</span>`)
-                  : `<span class="badge n">⏸ ממתין</span>`;
   const chg = c.chg24 == null ? "" : `<span class="${c.chg24 >= 0 ? "up" : "down"} num tiny">${c.chg24 >= 0 ? "+" : ""}${c.chg24.toFixed(1)}%</span>`;
-  const lv = t ? `<div class="lvls">
+  const busy = S.busy[c.coin];
+  const p = c.position;
+  const lv = t && !p ? `<div class="lvls">
       <span class="e">כניסה<br><b class="num">${fmt(c.entry)}</b></span>
       <span class="s">סטופ<br><b class="num">${fmt(c.sl)}</b></span>
       <span class="t">יעד ${c.rr ? c.rr + "R" : ""}<br><b class="num">${fmt(c.tp)}</b></span></div>` : "";
-  const p = c.position;
-  const pos = p ? `<div class="posbar"><span>פוזיציה ${p.side > 0 ? "לונג" : "שורט"} ${p.be ? "· 🛡️ בכניסה" : ""}</span>
-      <span class="num ${p.upnl >= 0 ? "up" : "down"}">${p.upnl >= 0 ? "+" : ""}${usd(p.upnl)} · ${p.best_r}R</span></div>` : "";
-  return `<div class="coin ${t ? (side ? "long" : "short") : ""}">
-    <div class="hd"><div><span class="sym">${esc(c.coin)}</span> ${chg}</div>
-      <div style="text-align:left"><div class="px num">${fmt(c.price)}</div><div class="src">${esc(c.source || "")}</div></div></div>
-    <canvas class="ch" data-coin="${esc(c.coin)}"></canvas>
-    <div class="ft"><span>${badge}</span><span class="pill">🟢 ${c.longs} · 🔴 ${c.shorts} סוכנים</span></div>
+  const pos = p ? `<div class="posbar"><span>פוזיציה ${p.side > 0 ? "לונג" : "שורט"} ${p.be ? "· 🛡️" : ""} · ${p.best_r}R</span>
+      <span class="num ${p.upnl >= 0 ? "up" : "down"}">${p.upnl >= 0 ? "+" : ""}${usd(p.upnl)}</span>
+      <button class="xbtn" onclick="closeTrade('${c.coin}')">✕ סגור</button></div>` : "";
+  const btns = p ? "" : `<div class="tbtns">
+      <button class="sell ${busy ? "off" : ""}" onclick="openTrade('${c.coin}','short')">SELL</button>
+      <button class="buy ${busy ? "off" : ""}" onclick="openTrade('${c.coin}','long')">BUY</button></div>`;
+  return `<div class="coin ${t ? (side ? "long" : "short") : ""} ${p ? "held" : ""}">
+    <div class="hd"><div><span class="sym">${esc(c.coin)}</span> ${chg}<div class="src">${esc(c.source || "")}</div></div>
+      <div class="hr"><div class="px num">${fmt(c.price)}</div>${btns}</div></div>
+    <div class="chartwrap"><canvas class="ch" data-coin="${esc(c.coin)}"></canvas><div class="pins"></div></div>
+    <div class="ft"><span class="pill">🟢 ${c.longs} · 🔴 ${c.shorts}</span>
+      <span class="pill">${t ? (side ? "▲ רוב לונג" : "▼ רוב שורט") : "⏸ ממתין"}</span></div>
     ${lv}${pos}</div>`;
 }
 
 function feedItem(a) {
   const col = AGCOLOR[a.agent] || "#8a97b0";
   const tag = a.tag ? `<span class="tag ${a.tag}">${a.tag}</span>` : "";
-  return `<div class="it"><span class="ag" style="background:${col}">${esc(AGHE[a.agent] || a.agent)}</span>
-    <span>${esc(a.verb)} ${a.coin ? `<span class="co">${esc(a.coin)}</span>` : ""} ${a.detail ? `· <span class="muted">${esc(a.detail)}</span>` : ""}</span>${tag}</div>`;
+  return `<div class="it"><span class="no">${a.id}</span><span class="ag" style="background:${col}">${esc(AGHE[a.agent] || a.agent)}</span>
+    <span class="tx">${esc(a.verb)} ${a.coin ? `<span class="co">${esc(a.coin)}</span>` : ""}${a.detail ? ` · <span class="muted">${esc(a.detail)}</span>` : ""}</span>${tag}</div>`;
 }
 
 function renderRoom() {
   const s = S.snap;
   if (!s) return `<div class="empty">טוען את החדר…</div>`;
-  const styleChips = `<div class="chips" style="margin:4px 0 2px">${STYLES.map(([k, l]) => `<button class="${s.style === k ? "on" : ""}" onclick="setStyle('${k}')">${l}</button>`).join("")}</div>`;
-  const agents = `<div class="agents">${s.agents.map(agentCard).join("")}</div>`;
-  const grid = `<div class="grid">${s.coins.map(coinCard).join("")}</div>`;
-  const feed = `<div class="feed">${(s.actions.length ? s.actions : [{ agent: "entry", verb: "החדר מוכן. לחץ ▶ הפעל כדי שהסוכנים יתחילו לפעול.", coin: "", detail: "", tag: "" }]).map(feedItem).join("")}</div>`;
+  const chips = `<div class="chips" style="margin:2px 0">${STYLES.map(([k, l]) => `<button class="${s.style === k ? "on" : ""}" onclick="setStyle('${k}')">${l}</button>`).join("")}</div>`;
+  const agents = `<div class="agentbar">${s.agents.map(agentChip).join("")}</div>`;
   const acc = s.account;
-  const stat = `<div class="row" style="margin:2px 0 4px"><span class="tiny muted">${s.running ? "🟢 הסוכנים פועלים" : "⚪ בהשהיה"} · ${acc.open} פתוחות · ${acc.closed} נסגרו${acc.win != null ? " · " + acc.win + "% הצלחה" : ""}</span>
-    <span class="tiny muted">מדד פחד ${s.fng ? s.fng.value : "—"}</span></div>`;
-  return styleChips + stat + agents + `<h2>הגרפים החיים</h2>` + grid + `<h2>פעולות הסוכנים</h2>` + feed +
-    `<div class="note">כל הנתונים אמיתיים (MEXC/Bybit). העסקאות הן דמו בלבד — תרגול, לא ברוקר אמיתי ולא ייעוץ.</div>`;
+  const stat = `<div class="row statrow"><span class="tiny muted">${acc.open} פתוחות · ${acc.closed} נסגרו${acc.win != null ? " · " + acc.win + "% הצלחה" : ""}</span>
+    <span class="tiny muted">מדד פחד/חמדנות ${s.fng ? s.fng.value : "—"}</span></div>`;
+  const grid = `<div class="grid">${s.coins.map(coinCard).join("")}</div>`;
+  const feed = `<div class="feed"><div class="fh">⚡ פעולות הסוכנים על הטאב</div>${(s.actions.length ? s.actions : [{ id: 0, agent: "entry", verb: "לחץ ▶ הפעל כדי שהסוכנים יתחילו", coin: "", detail: "", tag: "" }]).map(feedItem).join("")}</div>`;
+  return chips + agents + stat + grid + feed +
+    `<div class="note">מחירים אמיתיים (MEXC/Bybit) · עסקאות דמו לתרגול — לא ברוקר אמיתי, לא ייעוץ. לחצני BUY/SELL פותחים עסקת דמו ידנית.</div>`;
 }
 
-function paintCharts() {
+function paintRoom() {
   const s = S.snap; if (!s) return;
   document.querySelectorAll("canvas.ch").forEach(cv => {
-    const c = s.coins.find(x => x.coin === cv.dataset.coin); if (!c) return;
-    drawChart(cv, c.candles, c.action === "trade" ? c : null, c.position);
+    const c = s.coins.find(z => z.coin === cv.dataset.coin); if (!c) return;
+    drawChart(cv, c); placePins(cv, c);
   });
+}
+
+/* trade actions */
+async function openTrade(coin, side) {
+  if (S.busy[coin]) return; S.busy[coin] = true; render();
+  try { await api(`/api/room/open/${encodeURIComponent(coin)}?side=${side}`, { method: "POST" }); }
+  catch (e) { alert("לא נפתחה עסקה: " + (e.error || "")); }
+  S.busy[coin] = false; await poll(true);
+}
+async function closeTrade(coin) {
+  try { await api(`/api/room/close/${encodeURIComponent(coin)}`, { method: "POST" }); }
+  catch (e) { alert("לא נסגר: " + (e.error || "")); }
+  await poll(true);
 }
 
 /* analyzer */
@@ -162,28 +194,27 @@ function renderAnalyze() {
 
 /* portfolio */
 async function renderPort() {
-  let rows = [];
-  try { rows = await api("/api/snapshot"); } catch (e) {}
   const s = S.snap; const acc = s ? s.account : null;
   const open = s ? s.coins.filter(c => c.position) : [];
-  const stat = acc ? `<div class="agents" style="grid-template-columns:repeat(3,1fr)">
-      <div class="agent"><div class="nm">הון</div><div class="num" style="font-size:18px;font-weight:800">${usd(acc.equity)}</div></div>
-      <div class="agent"><div class="nm">פתוחות</div><div class="num" style="font-size:18px;font-weight:800">${acc.open}</div></div>
-      <div class="agent"><div class="nm">הצלחה</div><div class="num" style="font-size:18px;font-weight:800">${acc.win != null ? acc.win + "%" : "—"}</div></div>
+  const stat = acc ? `<div class="agentbar" style="grid-template-columns:repeat(3,1fr)">
+      <div class="agc"><span class="nm">הון</span><span class="num" style="font-size:16px;font-weight:800">${usd(acc.equity)}</span></div>
+      <div class="agc"><span class="nm">פתוחות</span><span class="num" style="font-size:16px;font-weight:800">${acc.open}</span></div>
+      <div class="agc"><span class="nm">הצלחה</span><span class="num" style="font-size:16px;font-weight:800">${acc.win != null ? acc.win + "%" : "—"}</span></div>
     </div>` : "";
   const openList = open.length ? open.map(c => `<div class="acard"><div class="row"><b>${esc(c.coin)} ${c.position.side > 0 ? "▲ לונג" : "▼ שורט"}</b>
       <span class="num ${c.position.upnl >= 0 ? "up" : "down"}">${c.position.upnl >= 0 ? "+" : ""}${usd(c.position.upnl)} · ${c.position.best_r}R</span></div>
-      <div class="lvls"><span class="e">כניסה<br>${fmt(c.position.entry)}</span><span class="s">סטופ ${c.position.be ? "🛡️" : ""}<br>${fmt(c.position.sl)}</span><span class="t">יעד<br>${fmt(c.position.tp)}</span></div></div>`).join("")
-    : `<div class="empty">אין פוזיציות פתוחות. הפעל את החדר או פתח עסקה מהמנתח.</div>`;
+      <div class="lvls"><span class="e">כניסה<br>${fmt(c.position.entry)}</span><span class="s">סטופ ${c.position.be ? "🛡️" : ""}<br>${fmt(c.position.sl)}</span><span class="t">יעד<br>${fmt(c.position.tp)}</span></div>
+      <button class="btn ghost" style="width:100%;margin-top:8px" onclick="closeTrade('${c.coin}')">✕ סגור עסקה</button></div>`).join("")
+    : `<div class="empty">אין פוזיציות פתוחות. פתח מהחדר (BUY/SELL) או מהמנתח.</div>`;
   return stat + `<div class="row" style="margin-top:10px"><h2>פוזיציות פתוחות</h2><button class="btn ghost tiny" onclick="resetPort()">איפוס תיק</button></div>` + openList;
 }
-async function resetPort() { if (!confirm("לאפס את תיק הדמו ל-$1000?")) return; await api("/api/room/reset", { method: "POST" }); poll(true); setTab("port"); }
+async function resetPort() { if (!confirm("לאפס את תיק הדמו ל-$1000?")) return; await api("/api/room/reset", { method: "POST" }); await poll(true); }
 
 /* ---------- shell ---------- */
 async function render() {
   app.innerHTML = topbar() + `<div id="view"></div>`;
   const v = $("#view");
-  if (S.tab === "room") { v.innerHTML = renderRoom(); paintCharts(); }
+  if (S.tab === "room") { v.innerHTML = renderRoom(); paintRoom(); }
   else if (S.tab === "analyze") v.innerHTML = renderAnalyze();
   else if (S.tab === "port") v.innerHTML = await renderPort();
 }
@@ -192,20 +223,18 @@ function setStyle(k) { S.style = k; api(`/api/room/style/${k}`, { method: "POST"
 async function toggleRoom() {
   const on = S.snap && S.snap.running;
   await api(`/api/room/${on ? "stop" : "start"}`, { method: "POST" });
-  poll(true);
+  await poll(true);
 }
 async function poll(force) {
   try {
     const snap = await api(`/api/snapshot?style=${S.style}`);
     S.snap = snap; S.style = snap.style;
-    if (S.tab === "room") { if (document.querySelector(".grid")) { // live-patch feed + charts without full rerender when possible
-        render();
-      } else render(); }
+    if (S.tab === "room") render();
     else if (force) render();
-  } catch (e) { if (!S.snap) app.innerHTML = topbar() + `<div class="empty">אין חיבור לשרת. ודא שהאפליקציה רצה.</div>`; }
+  } catch (e) { if (!S.snap) app.innerHTML = topbar() + `<div class="empty">אין חיבור לשרת.</div>`; }
 }
 
 render(); poll(true);
 setInterval(() => { if (S.tab === "room") poll(); }, 5000);
-window.addEventListener("resize", paintCharts);
-Object.assign(window, { setTab, setStyle, toggleRoom, runAnalyze, azPaper, resetPort, S, render });
+window.addEventListener("resize", paintRoom);
+Object.assign(window, { setTab, setStyle, toggleRoom, runAnalyze, azPaper, resetPort, openTrade, closeTrade, S, render });

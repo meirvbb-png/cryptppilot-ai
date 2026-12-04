@@ -109,6 +109,28 @@ async def analyze(symbol: str, style: str = "day"):
     return r
 
 
+@app.post("/api/room/open/{symbol}")
+async def room_open(symbol: str, side: str = "long"):
+    s = 1 if side in ("long", "buy", "1") else -1
+    pid = await asyncio.to_thread(R.manual_open, X.norm(symbol), s)
+    if not pid:
+        raise HTTPException(400, "לא נפתחה עסקה (אין יתרה / כבר פתוחה / מקסימום פוזיציות / אין מחיר)")
+    return dict(position_id=pid, side=s)
+
+
+@app.post("/api/room/close/{symbol}")
+async def room_close(symbol: str):
+    coin = X.norm(symbol)
+    rows = await asyncio.to_thread(db.q, "SELECT * FROM positions WHERE coin=? AND status='open'", (coin,))
+    if not rows:
+        raise HTTPException(404, "אין פוזיציה פתוחה למטבע הזה")
+    pos = rows[0]
+    px = pos["last_px"] or pos["entry"]
+    import time as _t
+    await asyncio.to_thread(R.close_position, pos, px, "manual", _t.time())
+    return dict(ok=True)
+
+
 @app.post("/api/analyze/paper/{symbol}")
 async def analyze_paper(symbol: str, style: str = "day"):
     if style not in AG.STYLES:

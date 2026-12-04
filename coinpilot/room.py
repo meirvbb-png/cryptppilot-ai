@@ -84,9 +84,26 @@ def open_position(coin, v, opened_by="entry", now=None):
                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                (coin, v["symbol"], side, v.get("style", "day"), price, sl, sl, tp, qty, notional, risk_usd, now,
                 now + v.get("exp_h", 72) * 3600, fee, price, now, opened_by))
-    _log(opened_by, "פתח" if opened_by != "hedge" else "גידר", coin,
+    _log(opened_by, "לחץ BUY" if side > 0 else "לחץ SELL", coin,
          ("לונג" if side > 0 else "שורט") + f" @ {price:.6g}", "", pid)
     return pid
+
+
+def manual_open(coin, side, style=None, now=None):
+    """Open a demo trade by hand (the BUY/SELL button on a chart). SL/TP from current ATR."""
+    style = style or db.get("style", C.DEFAULT_STYLE)
+    st = AG.STYLES.get(style, AG.STYLES["day"])
+    ctx = X.context(coin)
+    price = ctx.get("price")
+    if not price:
+        return None
+    df = X.candles(coin, st["tfs"][0], 60)
+    atr = float((df["high"] - df["low"]).tail(14).mean()) if df is not None and len(df) else price * 0.01
+    sl_d = max(st["atr"] * atr, 0.004 * price)
+    tp_d = (st["tp"] + 0.3) * sl_d
+    v = dict(symbol=coin + "USDT", side=side, entry=float(price), sl=float(price - side * sl_d),
+             tp=float(price + side * tp_d), rr=round(tp_d / sl_d, 2), style=style, exp_h=st["exp_h"])
+    return open_position(coin, v, "entry", now)
 
 
 def close_position(pos, px, reason, now):
@@ -98,7 +115,7 @@ def close_position(pos, px, reason, now):
     db.x("UPDATE positions SET status='closed', exit_px=?, exit_ts=?, exit_reason=?, fees=?, pnl=?, last_px=? WHERE id=?",
          (px, now, reason, fees, pnl, px, pos["id"]))
     tag = {"tp": "TP", "sl": "SL", "stall": "", "expired": ""}.get(reason, "")
-    detail = {"tp": "לקח רווח", "sl": "נעצר", "stall": "המומנטום נעצר", "expired": "פג תוקף"}.get(reason, reason)
+    detail = {"tp": "לקח רווח", "sl": "נעצר", "stall": "המומנטום נעצר", "expired": "פג תוקף", "manual": "נסגר ידנית"}.get(reason, reason)
     _log("exit", "סגר", pos["coin"], detail + f" · {'+' if pnl>=0 else ''}{pnl:.2f}$", tag, pos["id"])
     return pnl
 
@@ -116,7 +133,7 @@ def track(now=None):
             # Risk: trail the stop to break-even once the trade is +1R in profit
             if not pos["be"] and best >= 1.0 and res is None:
                 db.x("UPDATE positions SET sl=?, be=1 WHERE id=?", (pos["entry"], pos["id"]))
-                _log("risk", "הזיז סטופ לכניסה", pos["coin"], "הגן על הרווח", "", pos["id"])
+                _log("risk", "גרר סטופ לכניסה", pos["coin"], "הגן על הרווח", "", pos["id"])
             if res:
                 close_position(dict(pos, last_px=last), res[1], res[0], res[2])
         except Exception:
@@ -155,7 +172,7 @@ def tick(style=None, now=None):
             mom = next((a for a in v["agents"] if a["name"] == "מומנטום"), None)
             if mom and mom["conf"] >= 80 and mom["bias"] == v["side"] and now - _last["scalp"].get(coin, 0) > 600:
                 _last["scalp"][coin] = now
-                _log("scalper", "הוסיף", coin, "מומנטום חזק, מגדיל חשיפה")
+                _log("scalper", "לחץ BUY" if v["side"] > 0 else "לחץ SELL", coin, "מגדיל חשיפה — מומנטום חזק")
     track(now)
 
 
@@ -223,7 +240,7 @@ def snapshot(style=None):
     acts = db.q("SELECT * FROM actions ORDER BY id DESC LIMIT 40")
     return dict(running=db.get("running", False), style=style, watchlist=C.WATCHLIST,
                 account=account(), fng=fg, agents=_agent_statuses(cards, fg), coins=cards,
-                actions=[dict(ts=a["ts"], agent=a["agent"], verb=a["verb"], coin=a["coin"],
+                actions=[dict(id=a["id"], ts=a["ts"], agent=a["agent"], verb=a["verb"], coin=a["coin"],
                               detail=a["detail"], tag=a["tag"]) for a in acts])
 
 
