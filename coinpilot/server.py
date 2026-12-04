@@ -5,6 +5,8 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from .compat import guard_otel
+guard_otel()
 from . import agents as AG, config as C, data as X, review as RV, room as R, store as db, replay as RP
 
 log = logging.getLogger("coinpilot")
