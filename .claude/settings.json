@@ -1,0 +1,40 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__Ample_Computer",
+      "mcp__claude-code-remote__read_documentation",
+      "mcp__claude-code-remote__get_environment",
+      "mcp__claude-code-remote__get_session",
+      "mcp__CoinMarketCap",
+      "mcp__Firecrawl",
+      "WebSearch",
+      "WebFetch",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git push:*)",
+      "Bash(git fetch:*)",
+      "Bash(git merge:*)",
+      "Bash(git checkout:*)",
+      "Bash(git branch:*)",
+      "Bash(python:*)",
+      "Bash(python3:*)",
+      "Bash(pip:*)",
+      "Bash(node:*)",
+      "Bash(npm:*)",
+      "Bash(curl:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)",
+      "Bash(grep:*)",
+      "Bash(sed:*)",
+      "Bash(cp:*)",
+      "Bash(mkdir:*)",
+      "Bash(tar:*)",
+      "Bash(pkill:*)",
+      "Bash(sleep:*)",
+      "Bash(cd:*)"
+    ]
+  }
+}
