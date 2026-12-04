@@ -27,11 +27,16 @@ echo "[1/4] מתקין כלים (proot-distro, git, curl)…"
 yes | pkg update >/dev/null 2>&1 || true
 pkg install -y proot-distro git curl >/dev/null 2>&1 || true
 
-if proot-distro list --installed 2>/dev/null | grep -qi debian; then
+# Detect an existing Debian by its rootfs dir (robust across proot-distro versions),
+# so we never re-run "install" on an already-installed container (which errors "busy").
+ROOTFS="${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/installed-rootfs/debian"
+if [ -d "$ROOTFS/root" ] || [ -d "$ROOTFS/usr" ]; then
   echo "[2/4] Debian כבר מותקן ✓"
 else
   echo "[2/4] מתקין Debian (הורדה ראשונית ~כמה דקות — אל תסגור את החלון)…"
-  proot-distro install debian || { echo '  ❌ התקנת Debian נכשלה. הרץ שוב את אותה פקודה — זה ימשיך מהנקודה הזאת.'; exit 1; }
+  proot-distro install debian || {
+    echo '  ⚠️  אם כתוב "busy" — סגור לגמרי את Termux (החלק אותו מהאפליקציות האחרונות), פתח מחדש והרץ שוב.'
+    echo '  אם זו שגיאה אחרת — פשוט הרץ שוב את אותה פקודה.'; exit 1; }
 fi
 
 run() { proot-distro login debian -- bash -lc "$1"; }
