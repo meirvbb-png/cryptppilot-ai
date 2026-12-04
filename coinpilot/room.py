@@ -2,7 +2,7 @@
 Entry opens demo trades on the analyst consensus, Risk trails stops to break-even, Exit closes on target or a
 stalled move, Scalper/Hedge/News colour the tape. Every move is written to the action feed — the honest, data-backed
 version of the reference video. No real broker: these are demo trades on live prices."""
-import os, time
+import json, os, time
 import numpy as np
 from . import agents as AG, config as C, data as X, store as db, news_llm as NEWS
 
@@ -122,8 +122,9 @@ def manual_open(coin, side, style=None, now=None, amount=None, lev=None):
     if not price:
         LAST_ERR["msg"] = "אין מחיר חי למטבע הזה כרגע"
         return None
-    df = X.candles(coin, st["tfs"][0], 60)
-    atr = float((df["high"] - df["low"]).tail(14).mean()) if df is not None and len(df) else price * 0.01
+    # same volatility yardstick as the analysts / trade coach: ATR on the style's higher timeframe
+    df = X.candles(coin, "4h" if "4h" in st["tfs"] else st["tfs"][-1], 150)
+    atr = float(AG.atr(df).iloc[-1]) if df is not None and len(df) > 20 else price * 0.01
     sl_d = max(st["atr"] * atr, 0.004 * price)
     tp_d = (st["tp"] + 0.3) * sl_d
     v = dict(symbol=coin + "USDT", side=side, entry=float(price), sl=float(price - side * sl_d),
@@ -166,6 +167,34 @@ def track(now=None):
             pass
 
 
+def _coach():
+    """The trade coach re-checks each of your open trades every 5 minutes."""
+    from . import review as RV
+    for pid in RV.due(300)[:3]:
+        try:
+            RV.review_and_store(pid)
+        except Exception:
+            pass
+
+
+def adjust(pid, sl=None, tp=None):
+    rows = db.q("SELECT * FROM positions WHERE id=? AND status='open'", (pid,))
+    if not rows:
+        return "העסקה לא פתוחה"
+    p = rows[0]; px = p["last_px"] or p["entry"]; side = p["side"]
+    if sl is not None and not (side > 0 and sl < px or side < 0 and sl > px):
+        return "הסטופ חייב להיות " + ("מתחת" if side > 0 else "מעל") + " למחיר הנוכחי"
+    if tp is not None and not (side > 0 and tp > px or side < 0 and tp < px):
+        return "היעד חייב להיות " + ("מעל" if side > 0 else "מתחת") + " למחיר הנוכחי"
+    if sl is not None:
+        db.x("UPDATE positions SET sl=?, be=? WHERE id=?", (sl, int(abs(sl - p["entry"]) < 1e-12), pid))
+    if tp is not None:
+        db.x("UPDATE positions SET tp=? WHERE id=?", (tp, pid))
+    _log("you", "עדכן עסקה", p["coin"], " · ".join(x for x in (f"SL {sl:.6g}" if sl else "", f"TP {tp:.6g}" if tp else "") if x), "", pid)
+    db.x("UPDATE positions SET review_ts=0 WHERE id=?", (pid,))   # coach re-checks on the next tick
+    return None
+
+
 def _verdict(coin, style):
     hit = _verdicts.get(coin)
     if hit and time.time() - hit[0] < 30:
@@ -180,6 +209,7 @@ def _verdict(coin, style):
 
 def tick(style=None, now=None):
     """One step of the room: refresh verdicts, let the agents act, track open trades."""
+    _coach()
     if not db.get("running", False):
         track(now)
         return
@@ -289,7 +319,8 @@ def _positions():
                         notional=round(p["notional"], 2), entry=p["entry"], tp=p["tp"], sl=p["sl"], be=p["be"],
                         last=last, upnl=round(p["side"] * p["qty"] * (last - p["entry"]), 2),
                         fees=round(p["fees"] or 0, 4), agent=p["opened_by"] or "entry", ts=p["ts"],
-                        margin=round(p.get("margin") or p["notional"] / LEV, 2), lev=p.get("lev") or LEV))
+                        margin=round(p.get("margin") or p["notional"] / LEV, 2), lev=p.get("lev") or LEV,
+                        review=json.loads(p["review"]) if p.get("review") else None))
     return out
 
 

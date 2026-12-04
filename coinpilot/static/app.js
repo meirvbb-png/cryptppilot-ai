@@ -4,9 +4,9 @@
 const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
 const LS = { get(k, d) { try { const v = localStorage.getItem("cp_" + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem("cp_" + k, JSON.stringify(v)); } catch (e) {} } };
-const S = { amount: LS.get("amount", 100), lev: LS.get("lev", 5), pin: null, snap: null, style: "day", bp: "mine", busy: {}, upHist: {}, eqHist: [], seen: 0, cur: {}, reply: null, sel: null };
+const S = { ctf: LS.get("ctf", {}), cK: {}, amount: LS.get("amount", 100), lev: LS.get("lev", 5), pin: null, snap: null, style: "day", bp: "mine", busy: {}, upHist: {}, eqHist: [], seen: 0, cur: {}, reply: null, sel: null };
 const AG = ["entry", "scalper", "hedge", "risk", "exit", "news"];
-const COL = { you: "#131722", entry: "#22ab94", scalper: "#d500f9", hedge: "#7c4dff", risk: "#ff6d00", exit: "#00c853", news: "#ffd600" };
+const COL = { coach: "#0ea5e9", you: "#131722", entry: "#22ab94", scalper: "#d500f9", hedge: "#7c4dff", risk: "#ff6d00", exit: "#00c853", news: "#ffd600" };
 const STYLES = [["scalp", "scalp"], ["day", "day"], ["swing", "swing"]];
 const COINCOL = { BTC: "#f7931a", ETH: "#627eea", SOL: "#9945ff", XRP: "#23292f", DOGE: "#c2a633", PEPE: "#4c9a2a", BNB: "#f3ba2f", ADA: "#0033ad" };
 
@@ -39,6 +39,8 @@ function actText(a) {
     return "Closed " + c + " · " + (r ? r[1] : "exit");
   }
   if (a.verb === "גרר סטופ לכניסה") return "Dragged stop to entry · " + c;
+  if (a.verb === "בדק עסקה") return "Reviewed your trade · " + c + " → " + ({ keep: "keep", adjust: "adjust", close: "consider closing" }[a.tag] || "");
+  if (a.verb === "עדכן עסקה") return "You updated " + c + " · " + (a.detail || "");
   if (a.verb === "התחיל") return "Started desk · 6 agents";
   if (a.verb === "עצר") return "Paused desk";
   return (a.verb || "") + (c ? " · " + c : "");
@@ -108,9 +110,10 @@ function ensureCells(coins) {
   const key = coins.map(c => c.coin).join(",");
   if (g.dataset.key === key) return;
   g.dataset.key = key;
-  g.innerHTML = coins.map(c => `<div class="cell" data-coin="${esc(c.coin)}" onclick="openChart('${esc(c.coin)}')" title="Open full chart">
+  g.innerHTML = coins.map(c => `<div class="cell" data-coin="${esc(c.coin)}" onclick="pin('${esc(c.coin)}')">
       <canvas></canvas><div class="pins"></div>
-      <div class="chd"><div class="t"><span class="d"></span>${esc(c.coin)} <span class="tk">· ${esc(pair(c.coin))}</span><span class="exp">⤢</span></div>
+      <div class="chd"><div class="t"><span class="d"></span>${esc(c.coin)} <span class="tk">· ${esc(pair(c.coin))}</span><button class="exp" title="Full screen" onclick="event.stopPropagation();openChart('${esc(c.coin)}')">⤢</button>
+          <span class="tfs">${CELL_TFS.map(t => `<button data-tf="${t}" onclick="event.stopPropagation();cellTf('${esc(c.coin)}','${t}')">${t}</button>`).join("")}</span></div>
         <div class="ohlc num"></div>
         <div class="tb"><button class="s" onclick="event.stopPropagation();openTrade('${esc(c.coin)}','short')">SELL</button>
           <span class="pxx num"></span>
@@ -286,8 +289,12 @@ function paintGrid() {
     $(".pxx", cell).textContent = pos ? (pos.agent === "you" ? "YOU " : "") + (pos.side > 0 ? "LONG " : "SHORT ") + sgn(pos.upnl) : "—";
     $(".pxx", cell).className = "pxx num " + (pos ? (pos.upnl >= 0 ? "up" : "dn") : "");
     cell.querySelectorAll(".tb button").forEach(b => b.classList.toggle("off", !!(S.busy[c.coin] || mineBy[c.coin])));
-    drawCell(cell, c, pos);
-    pinsFor(cell, c, pos);
+    const tf = S.ctf[c.coin], ck = tf && S.cK[c.coin + ":" + tf];
+    cell.querySelectorAll(".tfs button").forEach(b => b.classList.toggle("on", b.dataset.tf === (tf || baseTf())));
+    const cc = ck ? Object.assign({}, c, { candles: ck.K }) : c;
+    if (tf && (!ck || Date.now() - ck.t > 30000)) loadCellTf(c.coin, tf);
+    drawCell(cell, cc, pos);
+    pinsFor(cell, cc, pos);
   });
   moveCursors(false);
   bigPills(s);
@@ -455,6 +462,24 @@ function chooseSix(s) {
   order.forEach(c => { if (c && by[c] && !out.includes(c) && out.length < 6) out.push(c); });
   return out.map(c => by[c]);
 }
+/* ---------- per-chart timeframe (stays in the small chart) ---------- */
+const CELL_TFS = ["5m", "15m", "1h", "4h", "1D"];
+function baseTf() { return ({ scalp: "5m", day: "15m", swing: "1h" })[S.snap ? S.snap.style : "day"] || "15m"; }
+function cellTf(coin, tf) {
+  if (tf === baseTf()) delete S.ctf[coin]; else S.ctf[coin] = tf;
+  LS.set("ctf", S.ctf); paintGrid();
+}
+const _cellLoading = {};
+async function loadCellTf(coin, tf) {
+  const k = coin + ":" + tf; if (_cellLoading[k]) return; _cellLoading[k] = 1;
+  try {
+    const r = await fetch(`/api/chart/${encodeURIComponent(coin)}?tf=${tf}&bars=90`);
+    if (r.ok) { const d = await r.json(); S.cK[k] = { K: d.candles, t: Date.now() }; }
+    else S.cK[k] = { K: [], t: Date.now() };
+  } catch (e) {}
+  delete _cellLoading[k];
+  if (S.snap) paintGrid();
+}
 function pin(coin) { S.pin = coin; paint(); }
 function showChart(coin) {
   if (window.V && V.open) return;
@@ -490,12 +515,45 @@ function mineTable(s) {
       + td("Side", p.side > 0 ? "Long" : "Short", "side " + (p.side > 0 ? "l" : "s")) + td("Invested", `${usd(p.margin)} ×${p.lev}`, "num")
       + td("Size", fmt(p.qty), "num") + td("Entry", fmt(p.entry), "num") + td("Take Profit", fmt(p.tp), "num up") + td("Stop Loss", fmt(p.sl) + (p.be ? " · BE" : ""), "num dn")
       + td("Last", fmt(p.last), "num") + td("P&amp;L", `${spark(S.upHist[p.id], p.upnl >= 0 ? "#089981" : "#f23645", 54, 14)} ${sgn(p.upnl)} <span class="mut">(${(p.upnl / (p.margin || 1) * 100).toFixed(1)}%)</span>`, "num pl " + (p.upnl >= 0 ? "up" : "dn"))
-      + `<td class="cx"><button class="xx" title="Close" onclick="event.stopPropagation();closeTrade('${esc(p.coin)}',${p.id})">✕ Close</button></td></tr>`).join("");
+      + `<td class="cx"><button class="xx" title="Close" onclick="event.stopPropagation();closeTrade('${esc(p.coin)}',${p.id})">✕ Close</button></td></tr>`
+      + `<tr class="rvrow"><td colspan="11">${coachBox(p)}</td></tr>`).join("");
   h += H.map(p => `<tr class="done">` + td("", `<span class="mut">${hhmm(p.exit_ts)} · ${({ tp: "take profit", sl: "stop", stall: "stalled", expired: "expired", manual: "closed" })[p.reason] || esc(p.reason)}</span>`, "st")
       + td("", coinIc(p.coin) + `<b>${esc(pair(p.coin))}</b>`, "sy") + td("Side", p.side > 0 ? "Long" : "Short", "side " + (p.side > 0 ? "l" : "s"))
       + td("Invested", "—", "mut hide") + td("Size", fmt(p.qty), "num") + td("Entry", fmt(p.entry), "num") + td("Take Profit", "—", "mut hide") + td("Stop Loss", "—", "mut hide")
       + td("Exit", fmt(p.exit), "num") + td("P&amp;L", sgn(p.pnl), "num pl " + (p.pnl >= 0 ? "up" : "dn")) + `<td class="cx"></td></tr>`).join("");
   return h + `</table>`;
+}
+/* ---------- trade coach ---------- */
+const VERD = { keep: ["KEEP", "keep", "להשאיר"], adjust: ["ADJUST", "adj", "לשנות"], close: ["CLOSE?", "cls", "לשקול סגירה"], unknown: ["?", "unk", ""] };
+function coachBox(p) {
+  const r = p.review;
+  if (!r) return `<div class="coach wait">🧠 <b>Trade coach</b> מנתח את העסקה שלך…</div>`;
+  const [lab, cls, he] = VERD[r.verdict] || VERD.unknown;
+  const ic = { ok: "✓", warn: "!", bad: "✕" };
+  const sg = r.suggest || {};
+  const btns = [];
+  if (sg.sl != null && sg.tp != null) btns.push(`<button class="ap" onclick="applyCoach(${p.id},${sg.sl},${sg.tp})">החל סטופ ${fmt(sg.sl)} + יעד ${fmt(sg.tp)}</button>`);
+  if (sg.sl != null) btns.push(`<button class="ap2" onclick="applyCoach(${p.id},${sg.sl},0)">רק סטופ → ${fmt(sg.sl)}</button>`);
+  if (sg.tp != null) btns.push(`<button class="ap2" onclick="applyCoach(${p.id},0,${sg.tp})">רק יעד → ${fmt(sg.tp)}</button>`);
+  if (r.verdict === "close") btns.push(`<button class="cl" onclick="closeTrade('${esc(p.coin)}',${p.id})">✕ סגור עסקה</button>`);
+  const age = Math.max(0, Math.round((Date.now() / 1000 - r.ts) / 60));
+  return `<div class="coach ${cls}" dir="rtl">
+    <div class="ch"><span class="vb ${cls}">${lab}</span><b>${esc(r.headline)}</b><span class="sp"></span>
+      <span class="mut">Trade coach · ${age ? age + " דק׳" : "עכשיו"}</span>
+      <button class="rc" title="בדוק שוב" onclick="recheck(${p.id})">↻</button></div>
+    ${r.ai ? `<div class="ai">🤖 ${esc(r.ai)}</div>` : ""}
+    <ul>${(r.points || []).map(t => `<li class="${t.kind}"><i>${ic[t.kind] || "·"}</i>${esc(t.text)}</li>`).join("")}</ul>
+    ${btns.length ? `<div class="acts2">${btns.join("")}</div>` : ""}</div>`;
+}
+async function applyCoach(id, sl, tp) {
+  try { await api(`/api/room/adjust/${id}?sl=${sl || 0}&tp=${tp || 0}`, { method: "POST" }); }
+  catch (e) { alert("לא עודכן: " + (e.detail || e.error || "")); }
+  await poll();
+}
+async function recheck(id) {
+  const b = event && event.target; if (b) b.classList.add("spin1");
+  try { await api(`/api/review/${id}`, { method: "POST" }); } catch (e) {}
+  await poll();
 }
 function setBp(k) { S.bp = k; if (S.snap) paintBottom(); }
 
@@ -547,4 +605,4 @@ poll();
 setInterval(poll, 5000);
 setInterval(() => moveCursors(true), 2600);   // cursors keep drifting between polls, like live pointers
 let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(paint, 120); });
-Object.assign(window, { pin, showChart, S, openTrade, closeTrade, toggleRoom, setStyle, setBp, ask, paperAsk });
+Object.assign(window, { cellTf, applyCoach, recheck, pin, showChart, S, openTrade, closeTrade, toggleRoom, setStyle, setBp, ask, paperAsk });

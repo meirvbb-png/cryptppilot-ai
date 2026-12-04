@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from . import agents as AG, config as C, data as X, room as R, store as db
+from . import agents as AG, config as C, data as X, review as RV, room as R, store as db
 
 log = logging.getLogger("coinpilot")
 STATIC = C.ROOT / "static"
@@ -116,6 +116,23 @@ async def chart(symbol: str, tf: str = "1h", end: int = 0, bars: int = 400):
     return dict(coin=coin, tf=tf, source=src, candles=rows, positions=pos)
 
 
+@app.post("/api/review/{pid}")
+async def review_now(pid: int):
+    rv = await asyncio.to_thread(RV.review_and_store, pid)
+    if not rv:
+        raise HTTPException(404, "העסקה לא פתוחה")
+    return rv
+
+
+@app.post("/api/room/adjust/{pid}")
+async def adjust(pid: int, sl: float = 0, tp: float = 0):
+    err = await asyncio.to_thread(R.adjust, pid, sl or None, tp or None)
+    if err:
+        raise HTTPException(400, err)
+    rv = await asyncio.to_thread(RV.review_and_store, pid)
+    return dict(ok=True, review=rv)
+
+
 @app.get("/api/analyze")
 async def analyze(symbol: str, style: str = "day"):
     if not symbol or len(symbol) > 20:
@@ -137,6 +154,7 @@ async def room_open(symbol: str, side: str = "long", amount: float = 0, lev: flo
     pid = await asyncio.to_thread(R.manual_open, X.norm(symbol), s, None, None, amount or None, lev)
     if not pid:
         raise HTTPException(400, R.LAST_ERR["msg"] or "לא נפתחה עסקה")
+    asyncio.create_task(asyncio.to_thread(RV.review_and_store, pid))
     return dict(position_id=pid, side=s)
 
 
@@ -168,4 +186,5 @@ async def analyze_paper(symbol: str, style: str = "day", amount: float = 0, lev:
     pid = await asyncio.to_thread(R.open_position, X.norm(symbol), r, "you")
     if not pid:
         raise HTTPException(400, R.LAST_ERR["msg"] or "לא נפתחה עסקה")
+    asyncio.create_task(asyncio.to_thread(RV.review_and_store, pid))
     return dict(position_id=pid)
