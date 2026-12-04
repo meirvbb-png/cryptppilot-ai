@@ -4,7 +4,7 @@
 const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
 const LS = { get(k, d) { try { const v = localStorage.getItem("cp_" + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem("cp_" + k, JSON.stringify(v)); } catch (e) {} } };
-const S = { ctf: LS.get("ctf", {}), cK: {}, amount: LS.get("amount", 100), lev: LS.get("lev", 5), pin: null, snap: null, style: "day", bp: "mine", busy: {}, upHist: {}, eqHist: [], seen: 0, cur: {}, reply: null, sel: null };
+const S = { ctf: LS.get("ctf", {}), cv: {}, cells: {}, amount: LS.get("amount", 100), lev: LS.get("lev", 5), pin: null, snap: null, style: "day", bp: "mine", busy: {}, upHist: {}, eqHist: [], seen: 0, cur: {}, reply: null, sel: null };
 const AG = ["entry", "scalper", "hedge", "risk", "exit", "news"];
 const COL = { coach: "#0ea5e9", you: "#131722", entry: "#22ab94", scalper: "#d500f9", hedge: "#7c4dff", risk: "#ff6d00", exit: "#00c853", news: "#ffd600" };
 const STYLES = [["scalp", "scalp"], ["day", "day"], ["swing", "swing"]];
@@ -113,6 +113,7 @@ function ensureCells(coins) {
   g.innerHTML = coins.map(c => `<div class="cell" data-coin="${esc(c.coin)}" onclick="pin('${esc(c.coin)}')">
       <canvas></canvas><div class="pins"></div>
       <div class="chd"><div class="t"><span class="d"></span>${esc(c.coin)} <span class="tk">· ${esc(pair(c.coin))}</span><button class="exp" title="Full screen" onclick="event.stopPropagation();openChart('${esc(c.coin)}')">⤢</button>
+          <button class="golive" title="Back to latest" onclick="event.stopPropagation();cellLive('${esc(c.coin)}')">⇥</button>
           <span class="tfs">${CELL_TFS.map(t => `<button data-tf="${t}" onclick="event.stopPropagation();cellTf('${esc(c.coin)}','${t}')">${t}</button>`).join("")}</span></div>
         <div class="ohlc num"></div>
         <div class="tb"><button class="s" onclick="event.stopPropagation();openTrade('${esc(c.coin)}','short')">SELL</button>
@@ -120,6 +121,7 @@ function ensureCells(coins) {
           <button class="bu" onclick="event.stopPropagation();openTrade('${esc(c.coin)}','long')">BUY</button></div></div>
     </div>`).join("") + `<div id="curs" style="position:absolute;inset:0;pointer-events:none;z-index:5"></div>`;
   S.cur = {};
+  g.querySelectorAll(".cell").forEach(cellGestures);
 }
 
 function ema(vals, n) { const k = 2 / (n + 1); let e = vals[0]; return vals.map(v => (e = v * k + e * (1 - k))); }
@@ -137,7 +139,7 @@ function drawCell(cell, c, pos) {
   if (K.length < 2) { x.fillStyle = "#b2b5be"; x.font = "11px sans-serif"; x.fillText("loading…", 10, h / 2); return; }
   let mn = Math.min(...K.map(k => k[3])), mx = Math.max(...K.map(k => k[2]));
   const lv = pos || (c.action === "trade" ? c : null);
-  if (lv) [lv.entry, lv.sl, lv.tp].forEach(p => { if (p) { mn = Math.min(mn, p); mx = Math.max(mx, p); } });
+  if (lv && !c.panned) [lv.entry, lv.sl, lv.tp].forEach(p => { if (p) { mn = Math.min(mn, p); mx = Math.max(mx, p); } });
   const pad = (mx - mn) * 0.06 || mx * 0.005; mn -= pad; mx += pad;
   const Y = p => top + (mx - p) / (mx - mn || 1) * (bot - top);
   const n = K.length, cw = (w - AXW - 6) / n, bw = Math.max(1.2, cw * 0.66);
@@ -176,15 +178,17 @@ function drawCell(cell, c, pos) {
   if (lv) { line(lv.tp, "#089981", [5, 4]); line(lv.sl, "#f23645", [5, 4]); line(lv.entry, lv.side > 0 ? "#2962ff" : "#f23645", [2, 3], 1.3); }
   // entry marker triangle at the entry candle
   if (pos && pos.ts) {
-    let i = K.findIndex(k => k[0] >= pos.ts); if (i < 0) i = n - 1;
+    let i = K.findIndex(k => k[0] >= pos.ts); if (i < 0) i = c.panned ? -1 : n - 1;
+    if (i >= 0) {
     const long = pos.side > 0, yy = long ? Y(K[i][3]) + 9 : Y(K[i][2]) - 9;
     x.fillStyle = long ? "#2962ff" : "#f23645"; x.beginPath();
     if (long) { x.moveTo(X(i), yy - 5); x.lineTo(X(i) - 4, yy + 2); x.lineTo(X(i) + 4, yy + 2); }
     else { x.moveTo(X(i), yy + 5); x.lineTo(X(i) - 4, yy - 2); x.lineTo(X(i) + 4, yy - 2); }
     x.fill();
+    }
   }
   // last-price dotted line
-  const last = cl[n - 1];
+  const last = c.livePx != null ? c.livePx : cl[n - 1];
   x.strokeStyle = K[n - 1][4] >= K[n - 1][1] ? "#089981" : "#f23645"; x.setLineDash([1, 2]);
   x.beginPath(); x.moveTo(0, Y(last)); x.lineTo(w - AXW, Y(last)); x.stroke(); x.setLineDash([]);
 }
@@ -289,12 +293,10 @@ function paintGrid() {
     $(".pxx", cell).textContent = pos ? (pos.agent === "you" ? "YOU " : "") + (pos.side > 0 ? "LONG " : "SHORT ") + sgn(pos.upnl) : "—";
     $(".pxx", cell).className = "pxx num " + (pos ? (pos.upnl >= 0 ? "up" : "dn") : "");
     cell.querySelectorAll(".tb button").forEach(b => b.classList.toggle("off", !!(S.busy[c.coin] || mineBy[c.coin])));
-    const tf = S.ctf[c.coin], ck = tf && S.cK[c.coin + ":" + tf];
-    cell.querySelectorAll(".tfs button").forEach(b => b.classList.toggle("on", b.dataset.tf === (tf || baseTf())));
-    const cc = ck ? Object.assign({}, c, { candles: ck.K }) : c;
-    if (tf && (!ck || Date.now() - ck.t > 30000)) loadCellTf(c.coin, tf);
-    drawCell(cell, cc, pos);
-    pinsFor(cell, cc, pos);
+    const tf = S.ctf[c.coin] || baseTf();
+    cell.querySelectorAll(".tfs button").forEach(b => b.classList.toggle("on", b.dataset.tf === tf));
+    S.cells[c.coin] = { c, pos };
+    renderCell(c.coin);
   });
   moveCursors(false);
   bigPills(s);
@@ -463,24 +465,86 @@ function chooseSix(s) {
   return out.map(c => by[c]);
 }
 /* ---------- per-chart timeframe (stays in the small chart) ---------- */
-const CELL_TFS = ["5m", "15m", "1h", "4h", "1D"];
+const CELL_TFS = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
 function baseTf() { return ({ scalp: "5m", day: "15m", swing: "1h" })[S.snap ? S.snap.style : "day"] || "15m"; }
 function cellTf(coin, tf) {
   if (tf === baseTf()) delete S.ctf[coin]; else S.ctf[coin] = tf;
-  LS.set("ctf", S.ctf); paintGrid();
+  LS.set("ctf", S.ctf); delete S.cv[coin]; renderCell(coin);
 }
-const _cellLoading = {};
-async function loadCellTf(coin, tf) {
-  const k = coin + ":" + tf; if (_cellLoading[k]) return; _cellLoading[k] = 1;
+/* each small chart keeps its own candles + a view window: span = bars shown, off = bars scrolled back */
+function cvState(coin) {
+  const tf = S.ctf[coin] || baseTf();
+  let st = S.cv[coin];
+  if (!st || st.tf !== tf) st = S.cv[coin] = { tf, K: [], off: 0, span: 80, t: 0, more: true, busy: false };
+  return st;
+}
+async function cvLoad(coin, older) {
+  const st = cvState(coin); if (st.busy) return; st.busy = true;
+  const tf = st.tf;
   try {
-    const r = await fetch(`/api/chart/${encodeURIComponent(coin)}?tf=${tf}&bars=90`);
-    if (r.ok) { const d = await r.json(); S.cK[k] = { K: d.candles, t: Date.now() }; }
-    else S.cK[k] = { K: [], t: Date.now() };
-  } catch (e) {}
-  delete _cellLoading[k];
-  if (S.snap) paintGrid();
+    const end = older && st.K.length ? st.K[0][0] - 1 : 0;
+    const r = await fetch(`/api/chart/${encodeURIComponent(coin)}?tf=${tf}&bars=300&end=${end}`);
+    const d = r.ok ? await r.json() : { candles: [] };
+    if (S.cv[coin] !== st) return;
+    const rows = d.candles || [];
+    if (older) { const old = rows.filter(k => !st.K.length || k[0] < st.K[0][0]); if (!old.length) st.more = false; st.K = old.concat(st.K); }
+    else if (rows.length) { st.K = st.K.filter(k => k[0] < rows[0][0]).concat(rows); }
+    st.t = Date.now();
+  } catch (e) { st.t = Date.now(); }
+  st.busy = false; renderCell(coin);
 }
-function pin(coin) { S.pin = coin; paint(); }
+function renderCell(coin) {
+  const cell = document.querySelector(`.cell[data-coin="${coin}"]`), d = S.cells[coin];
+  if (!cell || !d) return;
+  const st = cvState(coin);
+  if (!st.busy && Date.now() - st.t > 30000) cvLoad(coin, false);
+  let K = st.K, cc = d.c;
+  if (!K.length && st.tf === baseTf()) K = d.c.candles || [];
+  if (K.length) {
+    st.span = Math.max(15, Math.min(st.span, 600));
+    const span = Math.min(st.span, K.length);
+    st.off = Math.max(0, Math.min(st.off, K.length - span));
+    const end = K.length - st.off, vis = K.slice(Math.max(0, end - span), end);
+    cc = Object.assign({}, d.c, { candles: vis, panned: st.off > 0, livePx: K[K.length - 1][4] });
+    if (end - span <= 0 && (st.off > 0 || st.span > K.length) && st.more && st.K.length) cvLoad(coin, true);
+  } else cc = Object.assign({}, d.c, { candles: [] });
+  cell.classList.toggle("panned", st.off > 0);
+  drawCell(cell, cc, d.pos);
+  if (cc.candles.length) pinsFor(cell, cc, d.pos); else $(".pins", cell).innerHTML = "";
+}
+function cellLive(coin) { const st = cvState(coin); st.off = 0; renderCell(coin); }
+/* finger / mouse: drag sideways = scroll through time, pinch / wheel = zoom (page still scrolls vertically) */
+function cellGestures(cell) {
+  const coin = cell.dataset.coin, cv = $("canvas", cell);
+  const bw = () => (cell.clientWidth - 56) / Math.max(1, cvState(coin).span);
+  let drag = null, pinch = null;
+  const pan = dx => { const st = cvState(coin); st.off = Math.max(0, drag.off + Math.round(dx / bw())); renderCell(coin); };
+  cv.addEventListener("wheel", e => {
+    const st = cvState(coin);
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) { e.preventDefault(); st.off = Math.max(0, st.off + Math.round(e.deltaX / bw())); renderCell(coin); return; }
+    if (!e.ctrlKey && !e.altKey && !cell.matches(":hover")) return;
+    e.preventDefault(); st.span = Math.round(st.span * (e.deltaY > 0 ? 1.15 : 1 / 1.15)); renderCell(coin);
+  }, { passive: false });
+  cv.addEventListener("mousedown", e => { drag = { x: e.clientX, off: cvState(coin).off, moved: false }; e.preventDefault(); });
+  window.addEventListener("mousemove", e => { if (!drag || drag.touch) return; const dx = e.clientX - drag.x; if (Math.abs(dx) > 3) drag.moved = true; pan(dx); });
+  window.addEventListener("mouseup", () => { if (drag && !drag.touch) { if (drag.moved) cell._noclick = Date.now(); drag = null; } });
+  cv.addEventListener("touchstart", e => {
+    if (e.touches.length === 2) { const [a, b] = e.touches; pinch = { d: Math.abs(a.clientX - b.clientX) || 1, span: cvState(coin).span }; drag = null; }
+    else if (e.touches.length === 1) drag = { x: e.touches[0].clientX, y: e.touches[0].clientY, off: cvState(coin).off, touch: true, dir: 0 };
+  }, { passive: true });
+  cv.addEventListener("touchmove", e => {
+    if (pinch && e.touches.length === 2) {
+      e.preventDefault(); const [a, b] = e.touches, d = Math.abs(a.clientX - b.clientX) || 1;
+      cvState(coin).span = Math.round(pinch.span * pinch.d / d); renderCell(coin); return;
+    }
+    if (!drag || e.touches.length !== 1) return;
+    const t = e.touches[0], dx = t.clientX - drag.x, dy = t.clientY - drag.y;
+    if (!drag.dir && Math.abs(dx) + Math.abs(dy) > 6) drag.dir = Math.abs(dx) > Math.abs(dy) ? 1 : 2;
+    if (drag.dir === 1) { e.preventDefault(); drag.moved = true; pan(dx); }
+  }, { passive: false });
+  cv.addEventListener("touchend", e => { if (drag && drag.moved) cell._noclick = Date.now(); if (e.touches.length < 2) pinch = null; if (!e.touches.length) drag = null; });
+}
+function pin(coin) { const c = document.querySelector(`.cell[data-coin="${coin}"]`); if (c && c._noclick && Date.now() - c._noclick < 400) return; S.pin = coin; paint(); }
 function showChart(coin) {
   if (window.V && V.open) return;
   const cell = document.querySelector(`.cell[data-coin="${coin}"]`); if (!cell) return;
@@ -605,4 +669,4 @@ poll();
 setInterval(poll, 5000);
 setInterval(() => moveCursors(true), 2600);   // cursors keep drifting between polls, like live pointers
 let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(paint, 120); });
-Object.assign(window, { cellTf, applyCoach, recheck, pin, showChart, S, openTrade, closeTrade, toggleRoom, setStyle, setBp, ask, paperAsk });
+Object.assign(window, { cellLive, cellTf, applyCoach, recheck, pin, showChart, S, openTrade, closeTrade, toggleRoom, setStyle, setBp, ask, paperAsk });

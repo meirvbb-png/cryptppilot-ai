@@ -181,7 +181,7 @@ td .ic{display:inline-grid;place-items:center;width:16px;height:16px;border-radi
   .gbody{max-height:none}
 }
 @media (max-width:560px){
-  .grid{grid-template-columns:1fr;grid-auto-rows:230px}
+  .grid{grid-template-columns:1fr;grid-auto-rows:300px}
   .cell{border-right:0}
 }
 
@@ -303,3 +303,9 @@ table.rt tr.rvrow:hover td{background:none}
   table.rt tr.rvrow td{display:block;padding:0!important}
   table.rt tr:has(+ tr.rvrow){border-bottom:0}
 }
+
+/* drag / pinch the small charts */
+.cell canvas{touch-action:pan-y;cursor:grab}
+.cell canvas:active{cursor:grabbing}
+.chd .golive{display:none;border:1px solid #2962ff;background:#2962ff;color:#fff;border-radius:4px;padding:0 6px;font-size:11px;line-height:16px;cursor:pointer}
+.cell.panned .chd .golive{display:inline-block}
