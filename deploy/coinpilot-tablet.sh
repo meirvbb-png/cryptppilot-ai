@@ -27,16 +27,22 @@ echo "[1/4] מתקין כלים (proot-distro, git, curl)…"
 yes | pkg update >/dev/null 2>&1 || true
 pkg install -y proot-distro git curl >/dev/null 2>&1 || true
 
-# Detect an existing Debian by its rootfs dir (robust across proot-distro versions),
-# so we never re-run "install" on an already-installed container (which errors "busy").
 ROOTFS="${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/installed-rootfs/debian"
-if [ -d "$ROOTFS/root" ] || [ -d "$ROOTFS/usr" ]; then
-  echo "[2/4] Debian כבר מותקן ✓"
+
+# Self-healing: a real health-check. If Debian can actually run a command, it's fine.
+# If it's missing, half-installed, or locked ("busy") from an interrupted run, clean it
+# out completely and install fresh — so the user only ever runs ONE command.
+if proot-distro login debian -- true 2>/dev/null; then
+  echo "[2/4] Debian מוכן ✓"
 else
-  echo "[2/4] מתקין Debian (הורדה ראשונית ~כמה דקות — אל תסגור את החלון)…"
+  echo "[2/4] מכין Debian (מנקה שאריות אם יש, ומתקין נקי — ~כמה דקות, אל תסגור/תנעל)…"
+  pkill -9 proot 2>/dev/null || true          # kill any stuck proot from an interrupted run
+  sleep 1
+  proot-distro remove debian >/dev/null 2>&1 || true
+  rm -rf "$ROOTFS" "$ROOTFS.lock" 2>/dev/null || true
   proot-distro install debian || {
-    echo '  ⚠️  אם כתוב "busy" — סגור לגמרי את Termux (החלק אותו מהאפליקציות האחרונות), פתח מחדש והרץ שוב.'
-    echo '  אם זו שגיאה אחרת — פשוט הרץ שוב את אותה פקודה.'; exit 1; }
+    echo '  ❌ ההתקנה נקטעה. ודא שהמסך דלוק ו-Termux בחזית, ופשוט הרץ שוב את אותה פקודה — זה ינקה וימשיך.'
+    exit 1; }
 fi
 
 run() { proot-distro login debian -- bash -lc "$1"; }
