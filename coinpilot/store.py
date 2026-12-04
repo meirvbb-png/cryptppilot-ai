@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS actions(
 CREATE INDEX IF NOT EXISTS ix_act_ts ON actions(id DESC);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
 """)
+    for col in ("margin REAL", "lev REAL"):              # added later: user-chosen size / leverage
+        try:
+            _con.execute("ALTER TABLE positions ADD COLUMN " + col)
+        except sqlite3.OperationalError:
+            pass
     _con.commit()
 
 

@@ -3,7 +3,8 @@
    with a Gemini-style agent sidebar. Pure DOM + canvas, no libraries. */
 const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
-const S = { snap: null, style: "day", bp: "mine", busy: {}, upHist: {}, eqHist: [], seen: 0, cur: {}, reply: null, sel: null };
+const LS = { get(k, d) { try { const v = localStorage.getItem("cp_" + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem("cp_" + k, JSON.stringify(v)); } catch (e) {} } };
+const S = { amount: LS.get("amount", 100), lev: LS.get("lev", 5), pin: null, snap: null, style: "day", bp: "mine", busy: {}, upHist: {}, eqHist: [], seen: 0, cur: {}, reply: null, sel: null };
 const AG = ["entry", "scalper", "hedge", "risk", "exit", "news"];
 const COL = { you: "#131722", entry: "#22ab94", scalper: "#d500f9", hedge: "#7c4dff", risk: "#ff6d00", exit: "#00c853", news: "#ffd600" };
 const STYLES = [["scalp", "scalp"], ["day", "day"], ["swing", "swing"]];
@@ -59,12 +60,15 @@ function skeleton() {
         <button class="b opt">1m</button><button class="b opt">ƒx Indicators</button><span class="sep opt"></span>
         <button class="b opt">⏰ Alert</button><button class="b opt" style="color:#2962ff">⟲ Replay</button>
         <button class="b opt">⏮ ⏸ ⏭</button><span class="sp"></span>
-        <button class="b ag6" onclick="setBp('pos')">6 agents</button>
+        <span class="amt" title="How much of your demo money goes into each trade you open">Amount $<input id="amt" type="number" min="1" step="10" inputmode="decimal">
+          ×<select id="lev">${[1, 2, 3, 5, 10, 20].map(l => `<option value="${l}">${l}</option>`).join("")}</select>
+          <span class="free num" id="free"></span></span>
+        <button class="b ag6 opt" onclick="setBp('pos')">6 agents</button>
         <button class="trade" onclick="setBp('pos')">Trade</button><button class="pub opt">Publish</button>
       </div>
       <div class="tvbody">
         <div class="ltools"><span>✚</span><span>╱</span><span>☰</span><span>⟋</span><span>T</span><span>⌘</span><span>☺</span><span>📏</span><span>🔍</span><span>🔒</span></div>
-        <div class="grid" id="grid" style="position:relative"></div>
+        <div class="gwrap"><div class="mkt" id="mkt"></div><div class="grid" id="grid" style="position:relative"></div></div>
         <div class="rtools"><span>☰</span><span>⏰</span><span>💬</span><span>☷</span><span>◷</span></div>
       </div>
       <div class="strip" id="strip"></div>
@@ -104,7 +108,7 @@ function ensureCells(coins) {
   const key = coins.map(c => c.coin).join(",");
   if (g.dataset.key === key) return;
   g.dataset.key = key;
-  g.innerHTML = coins.map(c => `<div class="cell" data-coin="${esc(c.coin)}" onclick="S.sel='${esc(c.coin)}'">
+  g.innerHTML = coins.map(c => `<div class="cell" data-coin="${esc(c.coin)}" onclick="pin('${esc(c.coin)}')">
       <canvas></canvas><div class="pins"></div>
       <div class="chd"><div class="t"><span class="d"></span>${esc(c.coin)} <span class="tk">· ${esc(pair(c.coin))}</span></div>
         <div class="ohlc num"></div>
@@ -267,7 +271,7 @@ function bigPills(s) {
 
 function paintGrid() {
   const s = S.snap; if (!s) return;
-  const coins = s.coins.slice(0, 6);
+  const coins = chooseSix(s);
   ensureCells(coins);
   const byCoin = {}, mineBy = {};
   (s.positions || []).forEach(p => { if (!byCoin[p.coin] || p.agent === "you") byCoin[p.coin] = p; if (p.agent === "you") mineBy[p.coin] = p; });
@@ -275,7 +279,7 @@ function paintGrid() {
     const cell = document.querySelector(`.cell[data-coin="${c.coin}"]`); if (!cell) return;
     const K = c.candles || [], k = K[K.length - 1];
     const pos = byCoin[c.coin];
-    cell.classList.toggle("sel", S.sel === c.coin);
+    cell.classList.toggle("sel", S.pin === c.coin);
     $(".t .d", cell).style.background = c.chg24 == null || c.chg24 >= 0 ? "#089981" : "#f23645";
     $(".ohlc", cell).innerHTML = k ? `O <b class="${k[4] >= k[1] ? "up" : "dn"}">${fmt(k[1])}</b> H <b class="${k[4] >= k[1] ? "up" : "dn"}">${fmt(k[2])}</b> L <b class="${k[4] >= k[1] ? "up" : "dn"}">${fmt(k[3])}</b> C <b class="${k[4] >= k[1] ? "up" : "dn"}">${fmt(k[4])}</b>`
       + (c.chg24 != null ? ` <b class="${c.chg24 >= 0 ? "up" : "dn"}">${c.chg24 >= 0 ? "+" : ""}${c.chg24.toFixed(2)}%</b>` : "") : "";
@@ -419,16 +423,16 @@ function paintChrome() {
 
 function paint() {
   if (!S.snap) return;
-  paintChrome(); paintGrid(); paintStrip(); paintBottom(); paintSide();
+  paintChrome(); paintMkt(); paintGrid(); paintStrip(); paintBottom(); paintSide();
 }
 
 /* ---------- actions ---------- */
 async function openTrade(coin, side) {
   if (S.busy[coin]) return; S.busy[coin] = true; paint();
   let ok = false;
-  try { await api(`/api/room/open/${encodeURIComponent(coin)}?side=${side}`, { method: "POST" }); ok = true; }
+  try { await api(`/api/room/open/${encodeURIComponent(coin)}?side=${side}&amount=${S.amount}&lev=${S.lev}`, { method: "POST" }); ok = true; }
   catch (e) { alert("לא נפתחה עסקה: " + (e.detail || e.error || "")); }
-  S.busy[coin] = false; if (ok) S.bp = "mine"; await poll(); if (ok) showMine();
+  S.busy[coin] = false; if (ok) { S.bp = "mine"; S.pin = coin; } await poll(); if (ok) showChart(coin);
 }
 async function closeTrade(coin, id) {
   try { await api(`/api/room/close/${encodeURIComponent(coin)}${id ? "?id=" + id : ""}`, { method: "POST" }); }
@@ -441,21 +445,55 @@ async function toggleRoom() {
   await poll();
 }
 function setStyle(k) { S.style = k; api(`/api/room/style/${k}`, { method: "POST" }).then(poll); }
+/* which 6 charts are on screen: the one you picked/just traded, your trades, the agents' trades, the strongest signals */
+function chooseSix(s) {
+  const by = {}; s.coins.forEach(c => (by[c.coin] = c));
+  const P = (s.positions || []).slice().sort((a, b) => b.ts - a.ts);
+  const sig = s.coins.filter(c => c.action === "trade").sort((a, b) => (b.strength || 0) - (a.strength || 0)).map(c => c.coin);
+  const order = [S.pin, ...P.filter(p => p.agent === "you").map(p => p.coin), ...P.filter(p => p.agent !== "you").map(p => p.coin), ...sig, ...s.coins.map(c => c.coin)];
+  const out = [];
+  order.forEach(c => { if (c && by[c] && !out.includes(c) && out.length < 6) out.push(c); });
+  return out.map(c => by[c]);
+}
+function pin(coin) { S.pin = coin; paint(); }
+function showChart(coin) {
+  const cell = document.querySelector(`.cell[data-coin="${coin}"]`); if (!cell) return;
+  cell.scrollIntoView({ behavior: "smooth", block: "center" });
+  cell.classList.remove("flash"); void cell.offsetWidth; cell.classList.add("flash");
+}
+function paintMkt() {
+  const s = S.snap, mine = {}, ag = {};
+  (s.positions || []).forEach(p => (p.agent === "you" ? (mine[p.coin] = p) : (ag[p.coin] = p)));
+  const shown = new Set(chooseSix(s).map(c => c.coin));
+  $("#mkt").innerHTML = `<span class="mh">Agents research ${s.coins.length} coins</span>` + s.coins.map(c => {
+    const t = c.action === "trade", m = mine[c.coin], a = ag[c.coin];
+    return `<button class="mc ${shown.has(c.coin) ? "on" : ""}" onclick="pin('${esc(c.coin)}')">
+      <b>${esc(c.coin)}</b><span class="num ${c.chg24 == null || c.chg24 >= 0 ? "up" : "dn"}">${c.chg24 == null ? "" : (c.chg24 >= 0 ? "+" : "") + c.chg24.toFixed(1) + "%"}</span>
+      ${t ? `<i class="${c.side > 0 ? "sb" : "ss"}">${c.side > 0 ? "▲" : "▼"}</i>` : ""}${m ? `<i class="me">you</i>` : ""}${a ? `<i class="ag" style="background:${COL[a.agent] || "#787b86"}"></i>` : ""}</button>`;
+  }).join("");
+  const free = s.account.free;
+  $("#free").textContent = `free ${usd(free)}`;
+  const amt = $("#amt"), lev = $("#lev");
+  if (document.activeElement !== amt) amt.value = S.amount;
+  lev.value = String(S.lev);
+}
 function showMine() { const t = $("#bptabs"); if (t) t.scrollIntoView({ behavior: "smooth", block: "start" }); }
 function mineTable(s) {
   const P = (s.positions || []).filter(p => p.agent === "you"), H = (s.history || []).filter(p => p.agent === "you");
   const real = H.reduce((a, p) => a + p.pnl, 0), un = P.reduce((a, p) => a + p.upnl, 0);
   let h = `<div class="emptyrow" style="padding:7px 10px">Your trades · open <b>${P.length}</b> · unrealized <b class="${un >= 0 ? "up" : "dn"}">${sgn(un)}</b> · closed <b>${H.length}</b> · realized <b class="${real >= 0 ? "up" : "dn"}">${sgn(real)}</b></div>`;
   if (!P.length && !H.length) return h + `<div class="emptyrow">You haven't traded yet. Press <b style="color:#2962ff">BUY</b> or <b style="color:#f23645">SELL</b> on any chart — your trade will appear here.</div>`;
-  h += `<table><tr><th>Status</th><th>Symbol</th><th>Side</th><th>Size</th><th>Entry</th><th>TP</th><th>SL</th><th>Last / Exit</th><th>P&amp;L</th><th></th></tr>`;
-  h += P.map(p => `<tr><td><b style="color:#2962ff">OPEN</b></td><td>${coinIc(p.coin)}<b>${esc(p.symbol)}</b></td><td class="side ${p.side > 0 ? "l" : "s"}">${p.side > 0 ? "Long" : "Short"}</td>
-      <td class="num">${fmt(p.qty)}</td><td class="num">${fmt(p.entry)}</td><td class="num up">${fmt(p.tp)}</td><td class="num dn">${fmt(p.sl)}${p.be ? " · BE" : ""}</td>
-      <td class="num">${fmt(p.last)}</td><td class="num ${p.upnl >= 0 ? "up" : "dn"}">${spark(S.upHist[p.id], p.upnl >= 0 ? "#089981" : "#f23645", 54, 14)} ${sgn(p.upnl)}</td>
-      <td><button class="xx" title="Close" onclick="closeTrade('${esc(p.coin)}',${p.id})">✕</button></td></tr>`).join("");
-  h += H.map(p => `<tr><td class="mut">${hhmm(p.exit_ts)} · ${({ tp: "take profit", sl: "stop", stall: "stalled", expired: "expired", manual: "closed" })[p.reason] || esc(p.reason)}</td>
-      <td>${coinIc(p.coin)}<b>${esc(pair(p.coin))}</b></td><td class="side ${p.side > 0 ? "l" : "s"}">${p.side > 0 ? "Long" : "Short"}</td>
-      <td class="num">${fmt(p.qty)}</td><td class="num">${fmt(p.entry)}</td><td class="mut">—</td><td class="mut">—</td><td class="num">${fmt(p.exit)}</td>
-      <td class="num ${p.pnl >= 0 ? "up" : "dn"}">${sgn(p.pnl)}</td><td></td></tr>`).join("");
+  const td = (l, v, c) => `<td data-l="${l}" class="${c || ""}">${v}</td>`;
+  h += `<table class="rt"><tr><th>Status</th><th>Symbol</th><th>Side</th><th>Invested</th><th>Size</th><th>Entry</th><th>Take Profit</th><th>Stop Loss</th><th>Last / Exit</th><th>P&amp;L</th><th></th></tr>`;
+  h += P.map(p => `<tr onclick="pin('${esc(p.coin)}');showChart('${esc(p.coin)}')">` + td("", `<b style="color:#2962ff">OPEN</b>`, "st") + td("", coinIc(p.coin) + `<b>${esc(p.symbol)}</b>`, "sy")
+      + td("Side", p.side > 0 ? "Long" : "Short", "side " + (p.side > 0 ? "l" : "s")) + td("Invested", `${usd(p.margin)} ×${p.lev}`, "num")
+      + td("Size", fmt(p.qty), "num") + td("Entry", fmt(p.entry), "num") + td("Take Profit", fmt(p.tp), "num up") + td("Stop Loss", fmt(p.sl) + (p.be ? " · BE" : ""), "num dn")
+      + td("Last", fmt(p.last), "num") + td("P&amp;L", `${spark(S.upHist[p.id], p.upnl >= 0 ? "#089981" : "#f23645", 54, 14)} ${sgn(p.upnl)} <span class="mut">(${(p.upnl / (p.margin || 1) * 100).toFixed(1)}%)</span>`, "num pl " + (p.upnl >= 0 ? "up" : "dn"))
+      + `<td class="cx"><button class="xx" title="Close" onclick="event.stopPropagation();closeTrade('${esc(p.coin)}',${p.id})">✕ Close</button></td></tr>`).join("");
+  h += H.map(p => `<tr class="done">` + td("", `<span class="mut">${hhmm(p.exit_ts)} · ${({ tp: "take profit", sl: "stop", stall: "stalled", expired: "expired", manual: "closed" })[p.reason] || esc(p.reason)}</span>`, "st")
+      + td("", coinIc(p.coin) + `<b>${esc(pair(p.coin))}</b>`, "sy") + td("Side", p.side > 0 ? "Long" : "Short", "side " + (p.side > 0 ? "l" : "s"))
+      + td("Invested", "—", "mut hide") + td("Size", fmt(p.qty), "num") + td("Entry", fmt(p.entry), "num") + td("Take Profit", "—", "mut hide") + td("Stop Loss", "—", "mut hide")
+      + td("Exit", fmt(p.exit), "num") + td("P&amp;L", sgn(p.pnl), "num pl " + (p.pnl >= 0 ? "up" : "dn")) + `<td class="cx"></td></tr>`).join("");
   return h + `</table>`;
 }
 function setBp(k) { S.bp = k; if (S.snap) paintBottom(); }
@@ -484,9 +522,9 @@ async function ask() {
 }
 async function paperAsk(sym) {
   let ok = false;
-  try { await api(`/api/analyze/paper/${encodeURIComponent(sym)}?style=${S.snap.style}`, { method: "POST" }); S.reply = ""; S.bp = "mine"; ok = true; }
+  try { await api(`/api/analyze/paper/${encodeURIComponent(sym)}?style=${S.snap.style}&amount=${S.amount}&lev=${S.lev}`, { method: "POST" }); S.reply = ""; S.bp = "mine"; S.pin = sym; ok = true; }
   catch (e) { alert("לא נפתחה עסקה: " + (e.detail || e.error || "")); }
-  await poll(); if (ok) showMine();
+  await poll(); if (ok) showChart(sym);
 }
 
 async function poll() {
@@ -501,8 +539,11 @@ async function poll() {
   }
 }
 
-skeleton(); poll();
+skeleton();
+$("#amt").addEventListener("change", e => { const v = parseFloat(e.target.value); if (v >= 1) { S.amount = Math.round(v * 100) / 100; LS.set("amount", S.amount); } e.target.value = S.amount; });
+$("#lev").addEventListener("change", e => { S.lev = parseFloat(e.target.value) || 5; LS.set("lev", S.lev); });
+poll();
 setInterval(poll, 5000);
 setInterval(() => moveCursors(true), 2600);   // cursors keep drifting between polls, like live pointers
 let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(paint, 120); });
-Object.assign(window, { S, openTrade, closeTrade, toggleRoom, setStyle, setBp, ask, paperAsk });
+Object.assign(window, { pin, showChart, S, openTrade, closeTrade, toggleRoom, setStyle, setBp, ask, paperAsk });

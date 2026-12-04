@@ -8,7 +8,9 @@ from . import agents as AG, config as C, data as X, store as db, news_llm as NEW
 
 RISK_PCT = 0.03            # demo risk per trade, fraction of equity
 LEV = 5
-MAX_OPEN = 6               # slots for the agents
+MAX_OPEN = 8               # slots for the agents
+AGENT_TRADE_PCT = 0.06     # max margin per agent trade (of equity)
+AGENT_BOOK_PCT = 0.50      # max margin for all agent trades together
 MAX_MINE = 6               # separate slots for the user's own trades (agents can't use them up)
 LAST_ERR = {"msg": ""}
 STALL_BARS = 0             # exit-on-stall handled via momentum flip in track()
@@ -34,7 +36,7 @@ def account():
     closed = db.q("SELECT COALESCE(SUM(pnl),0) s, COUNT(*) n, COALESCE(SUM(pnl>0),0) w FROM positions WHERE status!='open'")[0]
     opn = db.q("SELECT * FROM positions WHERE status='open'")
     upnl = sum(t["side"] * t["qty"] * ((t["last_px"] or t["entry"]) - t["entry"]) for t in opn)
-    used = sum(t["notional"] / LEV for t in opn)
+    used = sum((t.get("margin") or t["notional"] / LEV) for t in opn)
     bal = start_balance() + (closed["s"] or 0)
     n = closed["n"] or 0
     return dict(start=start_balance(), balance=round(bal, 2), equity=round(bal + upnl, 2), upnl=round(upnl, 2),
@@ -81,24 +83,37 @@ def open_position(coin, v, opened_by="entry", now=None):
         LAST_ERR["msg"] = f"הגעת למקסימום {MAX_MINE} עסקאות פתוחות שלך" if mine else "הסוכנים במקסימום פוזיציות"
         return None
     price, sl, tp, side = v["entry"], v["sl"], v["tp"], v["side"]
-    risk_usd = max(5.0, acc["equity"] * RISK_PCT)
-    qty = risk_usd / (abs(price - sl) or 1e-9)
-    notional = min(qty * price, max(0.0, acc["free"]) * LEV)
+    if v.get("amount"):                                    # the user chose how much money to put in
+        margin, lev = float(v["amount"]), float(v.get("lev") or LEV)
+        if margin > acc["free"] + 1e-6:
+            LAST_ERR["msg"] = f"אין מספיק כסף פנוי: ביקשת ${margin:,.2f} ויש פנוי ${max(0, acc['free']):,.2f}"
+            return None
+        notional = margin * lev
+    else:
+        risk_usd = max(5.0, acc["equity"] * RISK_PCT)
+        qty = risk_usd / (abs(price - sl) or 1e-9)
+        # agents get at most 6% of equity per trade and 50% of equity in total — the rest stays free for you
+        agent_used = sum((t.get("margin") or t["notional"] / LEV) for t in
+                         db.q("SELECT * FROM positions WHERE status='open' AND COALESCE(opened_by,'')!='you'"))
+        cap = min(acc["equity"] * AGENT_TRADE_PCT, acc["equity"] * AGENT_BOOK_PCT - agent_used, acc["free"])
+        notional = min(qty * price, max(0.0, cap) * LEV)
+        lev = LEV; margin = notional / LEV
     if notional <= 1:
         LAST_ERR["msg"] = "אין מספיק יתרה פנויה בתיק הדמו — סגור עסקה או אפס את התיק"
         return None
     qty = notional / price
+    risk_usd = qty * abs(price - sl)
     fee = notional * (C.FEES["futures"]["taker"] + C.SLIP)
-    pid = db.x("""INSERT INTO positions(coin,symbol,side,style,entry,sl,sl0,tp,qty,notional,risk_usd,ts,expires,fees,last_px,last_check,opened_by)
-                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+    pid = db.x("""INSERT INTO positions(coin,symbol,side,style,entry,sl,sl0,tp,qty,notional,risk_usd,ts,expires,fees,last_px,last_check,opened_by,margin,lev)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                (coin, v["symbol"], side, v.get("style", "day"), price, sl, sl, tp, qty, notional, risk_usd, now,
-                now + v.get("exp_h", 72) * 3600, fee, price, now, opened_by))
+                now + v.get("exp_h", 72) * 3600, fee, price, now, opened_by, margin, lev))
     _log(opened_by, "לחץ BUY" if side > 0 else "לחץ SELL", coin,
          ("לונג" if side > 0 else "שורט") + f" @ {price:.6g}", "", pid)
     return pid
 
 
-def manual_open(coin, side, style=None, now=None):
+def manual_open(coin, side, style=None, now=None, amount=None, lev=None):
     """Open a demo trade by hand (the BUY/SELL button on a chart). SL/TP from current ATR."""
     style = style or db.get("style", C.DEFAULT_STYLE)
     st = AG.STYLES.get(style, AG.STYLES["day"])
@@ -112,7 +127,8 @@ def manual_open(coin, side, style=None, now=None):
     sl_d = max(st["atr"] * atr, 0.004 * price)
     tp_d = (st["tp"] + 0.3) * sl_d
     v = dict(symbol=coin + "USDT", side=side, entry=float(price), sl=float(price - side * sl_d),
-             tp=float(price + side * tp_d), rr=round(tp_d / sl_d, 2), style=style, exp_h=st["exp_h"])
+             tp=float(price + side * tp_d), rr=round(tp_d / sl_d, 2), style=style, exp_h=st["exp_h"],
+             amount=amount, lev=lev)
     return open_position(coin, v, "you", now)
 
 
@@ -197,7 +213,8 @@ def _spark(coin, style):
 
 
 def _coin_card(coin, style):
-    v = _verdict(coin, style); ctx = v.get("ctx") or X.context(coin)
+    hit = _verdicts.get(coin)                       # the tick loop keeps these fresh; don't re-run 9 agents per poll
+    v = hit[1] if hit else _verdict(coin, style); ctx = v.get("ctx") or X.context(coin)
     pos = db.q("SELECT * FROM positions WHERE coin=? AND status='open' ORDER BY (opened_by='you') DESC, id", (coin,))
     pos = pos[0] if pos else None
     long_n = sum(1 for a in v.get("agents", []) if a.get("bias", 0) > 0)
@@ -251,7 +268,10 @@ def _agent_statuses(cards, fg):
 def snapshot(style=None):
     style = style or db.get("style", C.DEFAULT_STYLE)
     fg = X.fear_greed()
-    cards = [_coin_card(c, style) for c in C.WATCHLIST]
+    extra = [r["coin"] for r in db.q("SELECT DISTINCT coin FROM positions WHERE status='open'") if r["coin"] not in C.WATCHLIST]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=8) as ex:          # 18+ coins: fetch them side by side, not one by one
+        cards = list(ex.map(lambda c: _coin_card(c, style), C.WATCHLIST + extra))
     acts = db.q("SELECT * FROM actions ORDER BY id DESC LIMIT 40")
     return dict(running=db.get("running", False), style=style, watchlist=C.WATCHLIST,
                 account=account(), fng=fg, agents=_agent_statuses(cards, fg), coins=cards,
@@ -268,7 +288,8 @@ def _positions():
         out.append(dict(id=p["id"], coin=p["coin"], symbol=p["symbol"], side=p["side"], qty=p["qty"],
                         notional=round(p["notional"], 2), entry=p["entry"], tp=p["tp"], sl=p["sl"], be=p["be"],
                         last=last, upnl=round(p["side"] * p["qty"] * (last - p["entry"]), 2),
-                        fees=round(p["fees"] or 0, 4), agent=p["opened_by"] or "entry", ts=p["ts"]))
+                        fees=round(p["fees"] or 0, 4), agent=p["opened_by"] or "entry", ts=p["ts"],
+                        margin=round(p.get("margin") or p["notional"] / LEV, 2), lev=p.get("lev") or LEV))
     return out
 
 

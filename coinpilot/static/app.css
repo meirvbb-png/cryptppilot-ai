@@ -30,7 +30,7 @@ button{font:inherit;cursor:pointer}
 .urlbar .omni b{font-weight:400;color:#5f6368}
 
 /* ---------- layout ---------- */
-.main{display:grid;grid-template-columns:minmax(0,1fr) 340px;height:calc(100vh - 38px);background:#fff}
+.main{display:grid;grid-template-columns:minmax(0,1fr) 310px;height:calc(100vh - 38px);background:#fff}
 .tv{display:flex;flex-direction:column;min-width:0;border-right:1px solid var(--line)}
 .tvtop{display:flex;align-items:center;gap:2px;height:38px;padding:0 6px;border-bottom:1px solid var(--line);overflow:hidden;white-space:nowrap}
 .tvtop .b{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;border-radius:4px;color:var(--txt);background:none;border:0}
@@ -46,6 +46,7 @@ button{font:inherit;cursor:pointer}
 .ltools span{opacity:.75}
 .rtools{width:34px;border-left:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:14px;padding-top:12px;color:#787b86;font-size:13px}
 
+.gwrap{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
 .grid{flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);min-height:0;overflow:hidden}
 .cell{position:relative;border-right:1px solid var(--line);border-bottom:1px solid var(--line);min-height:150px;overflow:hidden}
 .cell:nth-child(2n){border-right:0}
@@ -86,7 +87,7 @@ button{font:inherit;cursor:pointer}
 .strip{display:flex;gap:16px;align-items:center;padding:5px 10px;border-top:1px solid var(--line);font-size:11px;color:var(--mut);white-space:nowrap;overflow:auto}
 .strip b{color:var(--txt);font-weight:600;margin-left:4px}
 .strip .spk{display:inline-block;vertical-align:middle;margin-left:4px}
-.bp{height:200px;display:flex;flex-direction:column;border-top:1px solid var(--line)}
+.bp{height:300px;display:flex;flex-direction:column;border-top:1px solid var(--line)}
 .bptabs{display:flex;align-items:center;gap:2px;padding:0 6px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:auto}
 .bptabs button{background:none;border:0;padding:7px 9px;color:var(--mut);border-bottom:2px solid transparent;font-size:12px}
 .bptabs button.on{color:var(--txt);border-bottom-color:var(--txt);font-weight:600}
@@ -183,3 +184,42 @@ td .ic{display:inline-grid;place-items:center;width:16px;height:16px;border-radi
   .grid{grid-template-columns:1fr;grid-auto-rows:230px}
   .cell{border-right:0}
 }
+
+/* amount / leverage in the toolbar */
+.amt{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border:1px solid var(--line);border-radius:6px;margin-right:6px;font-size:11.5px;color:var(--mut)}
+.amt input{width:64px;border:0;outline:0;font:inherit;font-weight:700;color:var(--txt);background:none}
+.amt select{border:0;font:inherit;font-weight:700;color:var(--txt);background:none}
+.amt .free{font-size:10.5px;color:var(--mut);margin-left:3px}
+/* market strip: every coin the agents research */
+.mkt{display:flex;gap:4px;align-items:center;padding:4px 6px;border-bottom:1px solid var(--line);overflow-x:auto;white-space:nowrap;scrollbar-width:thin}
+.mkt .mh{font-size:10.5px;color:var(--mut);padding-right:4px}
+.mc{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);background:#fff;border-radius:12px;padding:2px 8px;font-size:11px}
+.mc.on{border-color:#2962ff;background:#eef2ff}
+.mc i{font-style:normal;font-size:9px;font-weight:700}
+.mc .sb{color:#2962ff}.mc .ss{color:#f23645}
+.mc .me{background:#131722;color:#fff;border-radius:6px;padding:0 4px}
+.mc .ag{width:7px;height:7px;border-radius:50%;display:inline-block}
+.cell.flash{animation:flash 2.4s ease-out}
+@keyframes flash{0%,40%{box-shadow:inset 0 0 0 3px #2962ff}100%{box-shadow:inset 0 0 0 0 #2962ff}}
+table.rt tr:not(.done){cursor:pointer}
+table.rt tr:not(.done):hover td{background:#f5f8ff}
+td.cx .xx{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:2px 8px}
+@media (max-width:900px){
+  .bp{height:auto;max-height:none}
+  .bpbody{max-height:none}
+  .tvtop{flex-wrap:wrap;height:auto;padding:4px 6px}
+  /* My Trades as full-width cards on phones */
+  table.rt, table.rt tbody{display:block}
+  table.rt tr:first-child{display:none}
+  table.rt tr{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;padding:9px 12px;border-bottom:1px solid var(--line)}
+  table.rt td{border:0;padding:1px 0;display:flex;justify-content:space-between;gap:6px;font-size:12.5px}
+  table.rt td[data-l]:not([data-l=""])::before{content:attr(data-l);color:var(--mut);font-weight:400}
+  table.rt td.st,table.rt td.sy{font-size:13px}
+  table.rt td.pl{grid-column:1/-1;font-size:14px;font-weight:700}
+  table.rt td.cx{grid-column:1/-1}
+  table.rt td.cx .xx{width:100%;padding:6px;font-size:12px;color:var(--dn);border-color:#f2364566}
+  table.rt td.hide{display:none}
+}
+.ghd .neon,.ghd .new,.share .am{white-space:nowrap}
+.ghd .ic{margin-left:3px}
+.share{font-size:10.5px}

@@ -117,9 +117,12 @@ async def analyze(symbol: str, style: str = "day"):
 
 
 @app.post("/api/room/open/{symbol}")
-async def room_open(symbol: str, side: str = "long"):
+async def room_open(symbol: str, side: str = "long", amount: float = 0, lev: float = 0):
     s = 1 if side in ("long", "buy", "1") else -1
-    pid = await asyncio.to_thread(R.manual_open, X.norm(symbol), s)
+    if amount and not (1 <= amount <= 1_000_000):
+        raise HTTPException(400, "סכום לא תקין")
+    lev = max(1.0, min(20.0, lev)) if lev else None
+    pid = await asyncio.to_thread(R.manual_open, X.norm(symbol), s, None, None, amount or None, lev)
     if not pid:
         raise HTTPException(400, R.LAST_ERR["msg"] or "לא נפתחה עסקה")
     return dict(position_id=pid, side=s)
@@ -142,12 +145,14 @@ async def room_close(symbol: str, id: int = 0):
 
 
 @app.post("/api/analyze/paper/{symbol}")
-async def analyze_paper(symbol: str, style: str = "day"):
+async def analyze_paper(symbol: str, style: str = "day", amount: float = 0, lev: float = 0):
     if style not in AG.STYLES:
         style = "day"
     r = await asyncio.to_thread(AG.analyze, symbol, style)
     if r.get("action") != "trade":
         raise HTTPException(400, "אין עסקה לפתוח כרגע")
+    if amount and 1 <= amount <= 1_000_000:
+        r = dict(r, amount=amount, lev=max(1.0, min(20.0, lev)) if lev else None)
     pid = await asyncio.to_thread(R.open_position, X.norm(symbol), r, "you")
     if not pid:
         raise HTTPException(400, R.LAST_ERR["msg"] or "לא נפתחה עסקה")
