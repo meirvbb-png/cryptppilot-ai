@@ -42,12 +42,18 @@ run "
   }
 "
 
+# Optional: AI news agent (Groq, free). Put your key in CP_LLM_KEY to turn it on. Stays private on the tablet.
+LLM_KEY="${CP_LLM_KEY:-}"
+LLM_BASE="${CP_LLM_BASE:-https://api.groq.com/openai/v1}"
+LLM_MODEL="${CP_LLM_MODEL:-llama-3.3-70b-versatile}"
+
 start_app() {
   run "
     cd /root/cryptppilot-ai
     pkill -f 'coinpilot.main' 2>/dev/null || true
     sleep 1
     CP_TOKEN=$TOKEN CP_PORT=$PORT CP_DATA_DIR=/root/coinpilot_data \
+    CP_LLM_KEY='$LLM_KEY' CP_LLM_BASE='$LLM_BASE' CP_LLM_MODEL='$LLM_MODEL' \
       nohup .venv/bin/python -m coinpilot.main >/root/coinpilot.log 2>&1 &
     sleep 3
   "
