@@ -363,3 +363,15 @@ table.rt tr.rvrow:hover td{background:none}
   .otype select{padding:2px}
   .tvtop{flex-wrap:wrap;row-gap:4px}
 }
+
+/* ---------- v8: TradingView-style zoom controls ---------- */
+.czoom{position:absolute;left:6px;bottom:6px;z-index:4;display:flex;gap:3px;opacity:.0;transition:opacity .15s}
+.cell:hover .czoom,.cell.sel .czoom,.cell.manual .czoom{opacity:1}
+.czoom button,.cvzoom button{width:24px;height:24px;border:1px solid #e0e3eb;background:#ffffffe6;border-radius:5px;font-size:14px;line-height:1;cursor:pointer;color:#131722;padding:0}
+.czoom .au,.cvzoom .au{font-size:11px;font-weight:700}
+.cell.manual .czoom .au{background:#2962ff;color:#fff;border-color:#2962ff}
+.cvbody{position:relative}
+.cvzoom{position:absolute;left:10px;bottom:34px;z-index:3;display:flex;gap:4px}
+.cvzoom button{width:30px;height:30px;font-size:16px}
+.cvzoom .au.on{background:#2962ff;color:#fff;border-color:#2962ff}
+@media (hover:none){.czoom{opacity:1}}

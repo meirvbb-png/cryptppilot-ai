@@ -114,7 +114,7 @@ function ensureCells(coins) {
   if (g.dataset.key === key) return;
   g.dataset.key = key;
   g.innerHTML = coins.map(c => `<div class="cell" data-coin="${esc(c.coin)}" onclick="pin('${esc(c.coin)}')">
-      <canvas></canvas><div class="pins"></div>
+      <canvas></canvas><div class="pins"></div><div class="czoom"><button title="Zoom out" onclick="event.stopPropagation();cellZoom('${esc(c.coin)}',1.25)">−</button><button title="Zoom in" onclick="event.stopPropagation();cellZoom('${esc(c.coin)}',0.8)">+</button><button class="au" title="Auto-scale prices" onclick="event.stopPropagation();cellAuto('${esc(c.coin)}')">A</button></div>
       <div class="chd"><div class="t"><span class="d"></span>${esc(c.coin)} <span class="tk">· ${esc(pair(c.coin))}</span><button class="exp" title="Full screen" onclick="event.stopPropagation();openChart('${esc(c.coin)}')">⤢</button>
           <button class="bell" title="Price alert" onclick="event.stopPropagation();addAlert('${esc(c.coin)}')">🔔</button>
           <button class="golive" title="Back to latest" onclick="event.stopPropagation();cellLive('${esc(c.coin)}')">⇥</button>
@@ -145,8 +145,10 @@ function drawCell(cell, c, pos) {
   if (K.length < 2) { x.fillStyle = "#b2b5be"; x.font = "11px sans-serif"; x.fillText("loading…", 10, h / 2); return; }
   let mn = Math.min(...K.map(k => k[3])), mx = Math.max(...K.map(k => k[2]));
   const lv = pos || (c.action === "trade" ? c : null);
-  if (lv && !c.panned) [lv.entry, lv.sl, lv.tp].forEach(p => { if (p) { mn = Math.min(mn, p); mx = Math.max(mx, p); } });
+  // auto-scale fits the candles; your entry / SL / TP are pulled in only when they are close by
+  if (lv && !c.panned) { const r0 = mx - mn; [lv.entry, lv.sl, lv.tp].forEach(p => { if (p && p > mn - r0 * 0.6 && p < mx + r0 * 0.6) { mn = Math.min(mn, p); mx = Math.max(mx, p); } }); }
   const pad = (mx - mn) * 0.06 || mx * 0.005; mn -= pad; mx += pad;
+  if (c.yr) { mn = c.yr.mn; mx = c.yr.mx; }
   const Y = p => top + (mx - p) / (mx - mn || 1) * (bot - top);
   const n = K.length, cw = (w - AXW - 6) / n, bw = Math.max(1.2, cw * 0.66);
   const X = i => 4 + i * cw + cw / 2;
@@ -171,7 +173,8 @@ function drawCell(cell, c, pos) {
   x.save(); x.beginPath(); x.rect(0, top - 30, w - AXW, bot - top + 30); x.clip();
   IND.overlay(x, ID, from, from + n - 1, XI, Y); x.restore();
   OS.forEach((k, j) => IND.osc(x, k, ID, from, from + n - 1, XI, 0, w - AXW, bot + 6 + j * oscH, oscH, true));
-  // candles
+  // candles + levels, clipped to the price pane
+  x.save(); x.beginPath(); x.rect(0, 40, w - AXW, bot - 40); x.clip();
   K.forEach((k, i) => {
     const up = k[4] >= k[1], col = up ? "#089981" : "#f23645";
     x.strokeStyle = col; x.fillStyle = col; x.lineWidth = 1;
@@ -200,6 +203,8 @@ function drawCell(cell, c, pos) {
   const last = c.livePx != null ? c.livePx : cl[n - 1];
   x.strokeStyle = K[n - 1][4] >= K[n - 1][1] ? "#089981" : "#f23645"; x.setLineDash([1, 2]);
   x.beginPath(); x.moveTo(0, Y(last)); x.lineTo(w - AXW, Y(last)); x.stroke(); x.setLineDash([]);
+  x.restore();
+  cell.classList.toggle("manual", !!c.yr);
 }
 
 function pinsFor(cell, c, pos) {
@@ -557,7 +562,7 @@ function renderCell(coin) {
   let K = st.K, cc = d.c;
   if (!K.length && st.tf === baseTf()) K = d.c.candles || [];
   if (K.length) {
-    st.span = Math.max(15, Math.min(st.span, 600));
+    st.span = Math.max(10, Math.min(st.span, 600));
     const span = Math.min(st.span, K.length);
     st.off = Math.max(0, Math.min(st.off, K.length - span));
     const end = K.length - st.off, from = Math.max(0, end - span), vis = K.slice(from, end);
@@ -568,55 +573,113 @@ function renderCell(coin) {
   cc.pend = (S.snap.pending || []).filter(o => o.coin === coin);
   cc.alerts = (S.snap.alerts || []).filter(a => a.coin === coin && a.status === "active");
   let pos = d.pos;
-  if (S.drag && S.drag.coin === coin && pos && pos.id === S.drag.p.id) pos = Object.assign({}, pos, { [S.drag.k]: S.drag.v });
+  cc.yr = st.yr || null;
+  if (S.drag && S.drag.coin === coin && pos && pos.id === S.drag.p.id) { pos = Object.assign({}, pos, { [S.drag.k]: S.drag.v }); cc.yr = cc.yr || S.drag.yr; }
   drawCell(cell, cc, pos);
   if (cc.candles.length) pinsFor(cell, cc, pos); else $(".pins", cell).innerHTML = "";
 }
 function cellLive(coin) { const st = cvState(coin); st.off = 0; renderCell(coin); }
 /* finger / mouse: drag sideways = scroll through time, pinch / wheel = zoom (page still scrolls vertically) */
+/* TradingView-style controls on every small chart:
+   drag = scroll through time · wheel / pinch = zoom around the cursor / fingers
+   drag the PRICE AXIS up/down = stretch / squeeze the candles · double-click (double-tap) the axis = auto-scale
+   while scaled by hand, mouse drag also moves the chart up/down; the "A" chip on the axis returns to auto */
+function cellZoom(coin, factor, frac) {
+  const st = cvState(coin), K = st.K.length ? st.K : ((S.cells[coin] || {}).c || {}).candles || [];
+  const n = K.length; if (!n) return;
+  const span = Math.min(st.span, n), end = n - st.off, from = end - span;
+  const f = frac == null ? 1 : Math.max(0, Math.min(1, frac));
+  const anchor = from + span * f;
+  const ns = Math.max(10, Math.min(600, Math.round(span * factor)));
+  let nf = Math.round(anchor - ns * f);
+  st.span = ns; st.off = Math.max(0, n - (nf + ns));
+  renderCell(coin);
+}
+function cellAuto(coin) { const st = cvState(coin); st.yr = null; renderCell(coin); }
+function yScaled(r0, dy) { const f = Math.exp(dy * 0.006), c = (r0.mn + r0.mx) / 2, h = (r0.mx - r0.mn) / 2 * f; return { mn: c - h, mx: c + h }; }
 function cellGestures(cell) {
   const coin = cell.dataset.coin, cv = $("canvas", cell);
   const bw = () => (cell.clientWidth - 56) / Math.max(1, cvState(coin).span);
-  let drag = null, pinch = null;
-  const pan = dx => { const st = cvState(coin); st.off = Math.max(0, drag.off + Math.round(dx / bw())); renderCell(coin); };
+  let drag = null, pinch = null, lastTap = 0;
+  const rel = (cx, cy) => { const r = cv.getBoundingClientRect(); return [cx - r.left, cy - r.top]; };
+  const onAxis = cx => { const sc = cell._scale; return sc && rel(cx, 0)[0] > sc.w - sc.AXW; };
+  const frac = cx => { const sc = cell._scale; return sc ? rel(cx, 0)[0] / (sc.w - sc.AXW) : 1; };
+  const pan = (dx, dy) => {
+    const st = cvState(coin); st.off = Math.max(0, drag.off + Math.round(dx / bw()));
+    if (dy != null && st.yr && drag.yr) { const sc = cell._scale, k = (drag.yr.mx - drag.yr.mn) / Math.max(1, sc.bot - sc.top); st.yr = { mn: drag.yr.mn + dy * k, mx: drag.yr.mx + dy * k }; }
+    renderCell(coin);
+  };
+  const startY = () => { const st = cvState(coin), sc = cell._scale; return st.yr || (sc ? { mn: sc.mn, mx: sc.mx } : null); };
   cv.addEventListener("wheel", e => {
     const st = cvState(coin);
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) { e.preventDefault(); st.off = Math.max(0, st.off + Math.round(e.deltaX / bw())); renderCell(coin); return; }
     if (!e.ctrlKey && !e.altKey && !cell.matches(":hover")) return;
-    e.preventDefault(); st.span = Math.round(st.span * (e.deltaY > 0 ? 1.15 : 1 / 1.15)); renderCell(coin);
+    e.preventDefault();
+    if (onAxis(e.clientX)) { const r0 = startY(); if (r0) { st.yr = yScaled(r0, e.deltaY > 0 ? 25 : -25); renderCell(coin); } return; }
+    cellZoom(coin, e.deltaY > 0 ? 1.12 : 1 / 1.12, frac(e.clientX));
   }, { passive: false });
+  cv.addEventListener("dblclick", e => { if (onAxis(e.clientX)) cellAuto(coin); else { const st = cvState(coin); st.off = 0; st.span = 80; st.yr = null; renderCell(coin); } });
   /* grab YOUR SL / TP line and drag it up / down (released → saved) */
   const grab = (cx, cy) => {
     const sc = cell._scale, d = S.cells[coin]; if (!sc || !d || !d.pos || d.pos.agent !== "you") return null;
-    const r = cv.getBoundingClientRect(), y = cy - r.top; if (cx - r.left > sc.w - 4) return null;
+    const [x, y] = rel(cx, cy); if (x > sc.w - sc.AXW) return null;
     const hit = lineHit([d.pos], sc.Y, y, 12); if (!hit) return null;
-    S.drag = { coin, p: d.pos, k: hit.k, v: d.pos[hit.k] }; cell.classList.add("lining"); return S.drag;
+    S.drag = { coin, p: d.pos, k: hit.k, v: d.pos[hit.k], yr: { mn: sc.mn, mx: sc.mx } }; cell.classList.add("lining"); return S.drag;
   };
-  const moveLine = cy => { const sc = cell._scale; if (!sc) return; const r = cv.getBoundingClientRect(); S.drag.v = sc.P(cy - r.top); renderCell(coin); };
+  const moveLine = cy => { const sc = cell._scale; if (!sc) return; S.drag.v = sc.P(rel(0, cy)[1]); renderCell(coin); };
   const dropLine = () => { const d = S.drag; S.drag = null; cell.classList.remove("lining"); cell._noclick = Date.now(); if (d && Math.abs(d.v - d.p[d.k]) > 0) commitLine(d.p, d.k, +d.v.toPrecision(8)); else renderCell(coin); };
-  cv.addEventListener("mousedown", e => { e.preventDefault(); if (grab(e.clientX, e.clientY)) { drag = { line: true }; return; } drag = { x: e.clientX, off: cvState(coin).off, moved: false }; });
-  window.addEventListener("mousemove", e => { if (!drag || drag.touch) return; if (drag.line) { moveLine(e.clientY); return; } const dx = e.clientX - drag.x; if (Math.abs(dx) > 3) drag.moved = true; pan(dx); });
+  const axisMove = cy => { const st = cvState(coin); st.yr = yScaled(drag.yr, cy - drag.y); renderCell(coin); };
+  cv.addEventListener("mousedown", e => {
+    e.preventDefault();
+    if (onAxis(e.clientX)) { const r0 = startY(); if (r0) drag = { axis: true, y: e.clientY, yr: r0 }; return; }
+    if (grab(e.clientX, e.clientY)) { drag = { line: true }; return; }
+    drag = { x: e.clientX, y: e.clientY, off: cvState(coin).off, yr: cvState(coin).yr, moved: false };
+  });
+  window.addEventListener("mousemove", e => {
+    if (!drag || drag.touch) return;
+    if (drag.line) { moveLine(e.clientY); return; }
+    if (drag.axis) { drag.moved = true; axisMove(e.clientY); return; }
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true; pan(dx, dy);
+  });
   window.addEventListener("mouseup", () => { if (drag && !drag.touch) { if (drag.line) dropLine(); else if (drag.moved) cell._noclick = Date.now(); drag = null; } });
-  cv.addEventListener("mousemove", e => { if (drag) return; const sc = cell._scale, d = S.cells[coin]; if (!sc || !d || !d.pos || d.pos.agent !== "you") { cv.style.cursor = ""; return; } const r = cv.getBoundingClientRect(); cv.style.cursor = lineHit([d.pos], sc.Y, e.clientY - r.top, 12) ? "ns-resize" : ""; });
+  cv.addEventListener("mousemove", e => {
+    if (drag) return;
+    if (onAxis(e.clientX)) { cv.style.cursor = "ns-resize"; return; }
+    const sc = cell._scale, d = S.cells[coin];
+    cv.style.cursor = sc && d && d.pos && d.pos.agent === "you" && lineHit([d.pos], sc.Y, rel(0, e.clientY)[1], 12) ? "ns-resize" : "grab";
+  });
   cv.addEventListener("touchstart", e => {
-    if (e.touches.length === 2) { const [a, b] = e.touches; pinch = { d: Math.abs(a.clientX - b.clientX) || 1, span: cvState(coin).span }; if (S.drag) { S.drag = null; renderCell(coin); } drag = null; }
-    else if (e.touches.length === 1) {
+    if (e.touches.length === 2) {
+      const [a, b] = e.touches;
+      pinch = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, span: cvState(coin).span, off: cvState(coin).off, f: frac((a.clientX + b.clientX) / 2) };
+      if (S.drag) { S.drag = null; renderCell(coin); } drag = null;
+    } else if (e.touches.length === 1) {
       const t = e.touches[0];
+      if (onAxis(t.clientX)) {
+        const now = Date.now(); if (now - lastTap < 320) { cellAuto(coin); lastTap = 0; drag = null; return; } lastTap = now;
+        const r0 = startY(); drag = r0 ? { axis: true, y: t.clientY, yr: r0, touch: true } : null; return;
+      }
       drag = grab(t.clientX, t.clientY) ? { line: true, touch: true } : { x: t.clientX, y: t.clientY, off: cvState(coin).off, touch: true, dir: 0 };
     }
   }, { passive: true });
   cv.addEventListener("touchmove", e => {
     if (drag && drag.line && e.touches.length === 1) { e.preventDefault(); moveLine(e.touches[0].clientY); return; }
+    if (drag && drag.axis && e.touches.length === 1) { e.preventDefault(); drag.moved = true; axisMove(e.touches[0].clientY); return; }
     if (pinch && e.touches.length === 2) {
-      e.preventDefault(); const [a, b] = e.touches, d = Math.abs(a.clientX - b.clientX) || 1;
-      cvState(coin).span = Math.round(pinch.span * pinch.d / d); renderCell(coin); return;
+      e.preventDefault(); const [a, b] = e.touches, d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1;
+      const st = cvState(coin); st.span = pinch.span; st.off = pinch.off;
+      cellZoom(coin, pinch.d / d, pinch.f); return;
     }
     if (!drag || e.touches.length !== 1) return;
     const t = e.touches[0], dx = t.clientX - drag.x, dy = t.clientY - drag.y;
     if (!drag.dir && Math.abs(dx) + Math.abs(dy) > 6) drag.dir = Math.abs(dx) > Math.abs(dy) ? 1 : 2;
     if (drag.dir === 1) { e.preventDefault(); drag.moved = true; pan(dx); }
   }, { passive: false });
-  cv.addEventListener("touchend", e => { if (drag && drag.line) { dropLine(); drag = null; return; } if (drag && drag.moved) cell._noclick = Date.now(); if (e.touches.length < 2) pinch = null; if (!e.touches.length) drag = null; });
+  cv.addEventListener("touchend", e => {
+    if (drag && drag.line) { dropLine(); drag = null; return; }
+    if (drag && drag.moved) cell._noclick = Date.now();
+    if (e.touches.length < 2) pinch = null; if (!e.touches.length) drag = null;
+  });
 }
 function pin(coin) { const c = document.querySelector(`.cell[data-coin="${coin}"]`); if (c && c._noclick && Date.now() - c._noclick < 400) return; S.pin = coin; paint(); }
 function showChart(coin) {
@@ -819,4 +882,4 @@ poll();
 setInterval(poll, 5000);
 setInterval(() => moveCursors(true), 2600);   // cursors keep drifting between polls, like live pointers
 let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(paint, 120); });
-Object.assign(window, { partialClose, cancelOrder, setTrail, loadJr, perfSel, cellLive, cellTf, applyCoach, recheck, pin, showChart, S, openTrade, closeTrade, toggleRoom, setStyle, setBp, ask, paperAsk });
+Object.assign(window, { cellZoom, cellAuto, partialClose, cancelOrder, setTrail, loadJr, perfSel, cellLive, cellTf, applyCoach, recheck, pin, showChart, S, openTrade, closeTrade, toggleRoom, setStyle, setBp, ask, paperAsk });
