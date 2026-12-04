@@ -48,9 +48,24 @@ run "
 #   Google Gemini (free):  CP_LLM_BASE=https://generativelanguage.googleapis.com/v1beta/openai  CP_LLM_MODEL=gemini-2.0-flash
 #     (get a free key at https://aistudio.google.com/apikey — no OAuth, no account-ban risk)
 #   OpenAI:                CP_LLM_BASE=https://api.openai.com/v1                   CP_LLM_MODEL=gpt-4o-mini
-LLM_KEY="${CP_LLM_KEY:-}"
-LLM_BASE="${CP_LLM_BASE:-https://api.groq.com/openai/v1}"
-LLM_MODEL="${CP_LLM_MODEL:-openai/gpt-oss-120b}"
+# Persist settings so a reboot (Termux:Boot) restarts with the same token + news-agent key.
+ENVFILE="$HOME/.coinpilot.env"
+[ -f "$ENVFILE" ] && . "$ENVFILE" || true
+LLM_KEY="${CP_LLM_KEY:-${LLM_KEY:-}}"
+LLM_BASE="${CP_LLM_BASE:-${LLM_BASE:-https://api.groq.com/openai/v1}}"
+LLM_MODEL="${CP_LLM_MODEL:-${LLM_MODEL:-openai/gpt-oss-120b}}"
+{ echo "CP_TOKEN='$TOKEN'"; echo "LLM_KEY='$LLM_KEY'"; echo "LLM_BASE='$LLM_BASE'"; echo "LLM_MODEL='$LLM_MODEL'"; } > "$ENVFILE" 2>/dev/null || true
+
+# Permanent connection: auto-start on every device boot (needs the free "Termux:Boot" app installed once).
+mkdir -p "$HOME/.termux/boot" 2>/dev/null || true
+cat > "$HOME/.termux/boot/coinpilot-boot.sh" <<BOOT 2>/dev/null || true
+#!/data/data/com.termux/files/usr/bin/bash
+termux-wake-lock 2>/dev/null || true
+. "$ENVFILE" 2>/dev/null || true
+export CP_TOKEN CP_LLM_KEY="\$LLM_KEY" CP_LLM_BASE="\$LLM_BASE" CP_LLM_MODEL="\$LLM_MODEL"
+exec bash -c "\$(curl -fsSL https://raw.githubusercontent.com/meirvbb-png/cryptppilot-ai/$BRANCH/deploy/coinpilot-tablet.sh)" >\$HOME/coinpilot-boot.log 2>&1
+BOOT
+chmod +x "$HOME/.termux/boot/coinpilot-boot.sh" 2>/dev/null || true
 
 start_app() {
   run "
@@ -69,7 +84,10 @@ echo "=================================================================="
 echo "  ✅ CoinPilot רץ על הטבלט — כל הסוכנים עם נתונים מלאים (כולל 🐋)."
 echo "  פתח בדפדפן:  http://localhost:$PORT/?token=$TOKEN"
 echo "  עדכון אוטומטי פעיל: אני דוחף קוד ל-GitHub, הטבלט מושך כל דקה."
-echo "  השאר את החלון פתוח. לעצור: Ctrl+C"
+echo "  🔁 חיבור קבוע: הותקן סקריפט הפעלה-בעלייה (~/.termux/boot/)."
+echo "     כדי שיעבוד אחרי כיבוי/הדלקה — התקן פעם אחת את האפליקציה החינמית"
+echo "     'Termux:Boot' (מ-F-Droid), פתח אותה פעם אחת, וזהו — ידלק לבד תמיד."
+echo "  השאר את החלון פתוח (או סמוך על Termux:Boot). לעצור: Ctrl+C"
 echo "=================================================================="
 
 LAST=""

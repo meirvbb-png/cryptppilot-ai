@@ -19,20 +19,38 @@ def enabled():
     return bool(os.environ.get("CP_LLM_KEY"))
 
 
+# Free, keyless crypto headlines feed (CoinTelegraph RSS). Override with CP_NEWS_URL (JSON or RSS),
+# or disable with CP_NEWS_URL="off".
+DEFAULT_NEWS_URL = "https://cointelegraph.com/rss"
+
+
+def _clean(t):
+    import re, html
+    t = re.sub(r"<!\[CDATA\[|\]\]>", "", t)          # drop CDATA wrappers
+    t = re.sub(r"<[^>]+>", "", t)                     # drop stray tags
+    return html.unescape(t).strip()[:120]
+
+
 def _headlines():
-    url = os.environ.get("CP_NEWS_URL")
-    if not url:
+    url = os.environ.get("CP_NEWS_URL", DEFAULT_NEWS_URL)
+    if not url or url.lower() == "off":
         return []
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "coinpilot"})
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; CoinPilot/1.0)"})
         raw = urllib.request.urlopen(req, timeout=8).read().decode("utf-8", "ignore")
         try:
-            d = json.loads(raw)
+            d = json.loads(raw)                        # JSON feed (e.g. an OpenAI-style provider)
             items = d.get("Data") or d.get("articles") or d.get("results") or []
-            return [str(a.get("title") or a.get("headline") or "")[:120] for a in items[:8] if a]
+            out = [_clean(str(a.get("title") or a.get("headline") or "")) for a in items[:10] if a]
         except Exception:
-            import re
-            return [t[:120] for t in re.findall(r"<title>(.*?)</title>", raw)[1:9]]
+            import re                                  # RSS/Atom: one title per <item>/<entry>
+            blocks = re.split(r"<item[ >]|<entry[ >]", raw)[1:]
+            out = []
+            for b in blocks:
+                m = re.search(r"<title[^>]*>(.*?)</title>", b, re.S)
+                if m:
+                    out.append(_clean(m.group(1)))
+        return [t for t in out if t][:8]
     except Exception:
         return []
 
