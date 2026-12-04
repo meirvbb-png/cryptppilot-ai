@@ -50,8 +50,9 @@ def _chat(prompt):
             {"role": "user", "content": prompt},
         ],
     }).encode()
-    req = urllib.request.Request(base + "/chat/completions", data=body,
-                                 headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+    req = urllib.request.Request(base + "/chat/completions", data=body, headers={
+        "Authorization": "Bearer " + key, "Content-Type": "application/json",
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"})
     r = urllib.request.urlopen(req, timeout=20).read().decode("utf-8", "ignore")
     msg = json.loads(r)["choices"][0]["message"]["content"].strip()
     if msg.startswith("```"):

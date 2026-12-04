@@ -45,7 +45,7 @@ run "
 # Optional: AI news agent (Groq, free). Put your key in CP_LLM_KEY to turn it on. Stays private on the tablet.
 LLM_KEY="${CP_LLM_KEY:-}"
 LLM_BASE="${CP_LLM_BASE:-https://api.groq.com/openai/v1}"
-LLM_MODEL="${CP_LLM_MODEL:-llama-3.3-70b-versatile}"
+LLM_MODEL="${CP_LLM_MODEL:-openai/gpt-oss-120b}"
 
 start_app() {
   run "
