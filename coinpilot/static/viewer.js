@@ -23,6 +23,7 @@ function vEl() {
       <input id="cvany" placeholder="any coin…" onkeydown="if(event.key==='Enter'&&this.value.trim()){openChart(this.value.trim());this.value=''}">
       <div class="cvq num" id="cvq"></div>
       <span class="sp"></span>
+      <div class="seg" id="cvmode"><button data-m="cp" onclick="vMode('cp')" title="CoinPilot chart: your trades, the agents' view, draggable SL / TP">CoinPilot</button><button data-m="tv" onclick="vMode('tv')" title="The real TradingView chart: all its indicators and drawing tools">TradingView</button></div>
       <button class="cvx" onclick="closeChart()" title="Close">✕</button>
     </div>
     <div class="cvbar">
@@ -40,6 +41,7 @@ function vEl() {
         <button data-t="ruler" onclick="vTool('ruler')" title="Measure (% · bars · time)">📏</button><button data-t="text" onclick="vTool('text')" title="Text note">T</button>
         <button data-t="erase" onclick="vTool('erase')" title="Erase a drawing">⌫</button><button onclick="vClearDraw()" title="Delete all drawings">🗑</button></div>
     </div>
+    <div class="cvtv" id="cvtv"><div class="cvtvpos" id="cvtvpos"></div><div class="cvtvw" id="cvtvw"></div></div>
     <div class="cvbody"><canvas id="cvc"></canvas><div class="cvmsg" id="cvmsg"></div><div class="cvleg" id="cvleg"></div>
       <button class="cvgo" id="cvgo" title="Scroll to the latest candle" onclick="vToNow()">»</button>
       <div class="cvzoom"><button title="Zoom out" onclick="vZoom(1.25,1)">−</button><button title="Zoom in" onclick="vZoom(0.8,1)">+</button>
@@ -71,6 +73,7 @@ function openChart(coin) {
   if (window.S) S.pin = coin;
   if (!was || V.dcoin !== coin) { V.dcoin = coin; V.draw = DRAW[coin] || []; V.dpend = null; vLoadDraw(coin); }
   vLoad(true);
+  vTv();
   clearInterval(V.timer);
   V.timer = setInterval(() => { if (V.open && !V.end && !V.loading) vLoad(false, true); }, 15000);
 }
@@ -105,7 +108,7 @@ async function vLoad(reset, quiet) {
     else { V.i0 = Math.max(0, Math.round(tsIndex(V.K, keepT, V_TFSEC[V.tf]))); V.i1 = V.i0 + span; }
     vMsg("");
   } catch (e) { V.err = e.message; if (!quiet) { V.K = []; vMsg(e.message); } }
-  V.loading = false; vChrome(); vDraw();
+  V.loading = false; vChrome(); vDraw(); vTvPos();
 }
 async function vLoadOlder() {
   if (V.loading || !V.older || !V.K.length) return;
@@ -186,6 +189,38 @@ function vChrome() {
   document.getElementById("cvsrc").textContent = V.src ? `${V.coin}USDT · ${V.tf} · ${V.src}${live ? " · live" : " · history to " + new Date(V.end * 1000).toISOString().slice(0, 10)}` : "";
   const amt = window.S ? `$${S.amount} ×${S.lev}` : "";
   document.getElementById("cvamt").textContent = amt;
+}
+/* ---------- TradingView mode: the official Advanced Chart widget, on the same MEXC perpetual ---------- */
+const TV_IV = { "1m": "1", "5m": "5", "15m": "15", "30m": "30", "1h": "60", "4h": "240", "1D": "D", "1W": "W", "1M": "M" };
+function vMode(m) { V.mode = m; try { localStorage.setItem("cp_cvmode", m); } catch (e) {} vTv(); if (m === "cp") vDraw(); }
+function vTv() {
+  const el = document.getElementById("cview"); if (!el) return;
+  if (!V.mode) { try { V.mode = localStorage.getItem("cp_cvmode") || "cp"; } catch (e) { V.mode = "cp"; } }
+  const tv = V.mode === "tv";
+  el.classList.toggle("tv", tv);
+  document.querySelectorAll("#cvmode button").forEach(b => b.classList.toggle("on", b.dataset.m === V.mode));
+  const box = document.getElementById("cvtvw");
+  if (!tv) { box.innerHTML = ""; V.tvKey = ""; return; }
+  vTvPos();
+  const dark = document.documentElement.classList.contains("dark"), key = V.coin + "|" + dark;
+  if (V.tvKey === key) return;
+  V.tvKey = key;
+  box.innerHTML = `<div class="tradingview-widget-container" style="height:100%;width:100%"><div class="tradingview-widget-container__widget" style="height:100%;width:100%"></div></div>
+    <div class="cvtvhint" dir="rtl">טוען את TradingView… אם לא נטען תוך כמה שניות (חוסם פרסומות / אין את המטבע שם) — חזור ל-CoinPilot למעלה.</div>`;
+  const sc = document.createElement("script");
+  sc.src = "https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js"; sc.async = true;
+  sc.text = JSON.stringify({ autosize: true, symbol: `MEXC:${V.coin}USDT.P`, interval: TV_IV[V.tf] || "60", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Etc/UTC",
+    theme: dark ? "dark" : "light", style: "1", locale: "en", hide_side_toolbar: false, allow_symbol_change: true, withdateranges: true, details: false,
+    calendar: false, save_image: true, studies: ["STD;EMA"], support_host: "https://www.tradingview.com" });
+  box.firstElementChild.appendChild(sc);
+  setTimeout(() => { const h = box.querySelector(".cvtvhint"); if (h && box.querySelector("iframe")) h.remove(); }, 6000);
+}
+/* our trade levels can't be drawn inside TradingView's frame, so they are listed in a strip above it */
+function vTvPos() {
+  const el = document.getElementById("cvtvpos"); if (!el || V.mode !== "tv") return;
+  el.innerHTML = (V.pos || []).map(p => { const who = p.opened_by === "you" ? "YOU" : (p.opened_by || "agent");
+    return `<span class="${p.side > 0 ? "l" : "s"}"><b>${who} ${p.status === "pending" ? "LIMIT " : ""}${p.side > 0 ? "LONG" : "SHORT"}</b> ${fmt(p.entry)} · SL <i class="dn">${fmt(p.sl)}</i> · TP <i class="up">${fmt(p.tp)}</i></span>`; }).join("")
+    || `<span class="mut">No open trade on ${V.coin} — BUY / SELL below works the same in both modes</span>`;
 }
 function vMsg(t) { const m = document.getElementById("cvmsg"); if (m) { m.textContent = t; m.style.display = t ? "flex" : "none"; } }
 
@@ -499,4 +534,4 @@ function vToolAt(cx, cy) {
   }
   vDraw();
 }
-Object.assign(window, { vToNow, vTool, vClearDraw, vLoadDraw, vAuto, vFit, vZoom, vLoad, vDraw, openChart, closeChart, vSetTf, vRange, vYear, vDate, vNow, vTrade });
+Object.assign(window, { vMode, vToNow, vTool, vClearDraw, vLoadDraw, vAuto, vFit, vZoom, vLoad, vDraw, openChart, closeChart, vSetTf, vRange, vYear, vDate, vNow, vTrade });

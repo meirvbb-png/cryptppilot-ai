@@ -557,3 +557,18 @@ html.dark img,html.dark .ic,html.dark .bnav i,html.dark .thm,html.dark .cur svg{
 #cvlay button.on{background:#7c4dff;color:#fff}
 #cvdraw button{min-width:28px}
 @media (max-width:700px){.cvgo{right:70px;bottom:30px}.cvleg{font-size:10px;max-width:70%}}
+
+/* ================= v13: real TradingView mode ================= */
+#cvmode{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+#cvmode button{border:0;background:#fff;padding:5px 10px;font:inherit;font-size:12px;cursor:pointer}
+#cvmode button+button{border-left:1px solid var(--line)}
+#cvmode button.on{background:#131722;color:#fff;font-weight:700}
+.cvtv{display:none;flex:1;min-height:0;flex-direction:column}
+#cview.tv .cvtv{display:flex}
+#cview.tv .cvbody,#cview.tv .cvbar,#cview.tv .cvq{display:none}
+.cvtvw{flex:1;min-height:0;position:relative}
+.cvtvhint{position:absolute;left:0;right:0;bottom:8px;text-align:center;font-size:12px;color:#787b86;pointer-events:none}
+.cvtvpos{display:flex;gap:6px;overflow-x:auto;white-space:nowrap;padding:4px 8px;font-size:12px;border-bottom:1px solid var(--line)}
+.cvtvpos span{border:1px solid var(--line);border-radius:6px;padding:2px 8px}
+.cvtvpos span.l b{color:#2962ff}.cvtvpos span.s b{color:#f23645}.cvtvpos i{font-style:normal}
+html.dark .cvtvw{filter:invert(1) hue-rotate(180deg)}
