@@ -8,7 +8,9 @@ from . import agents as AG, config as C, data as X, store as db, news_llm as NEW
 
 RISK_PCT = 0.03            # demo risk per trade, fraction of equity
 LEV = 5
-MAX_OPEN = 6
+MAX_OPEN = 6               # slots for the agents
+MAX_MINE = 6               # separate slots for the user's own trades (agents can't use them up)
+LAST_ERR = {"msg": ""}
 STALL_BARS = 0             # exit-on-stall handled via momentum flip in track()
 _verdicts = {}             # coin -> (ts, verdict)
 _last = {"scalp": {}, "hedge": 0.0, "news": 0.0}
@@ -70,13 +72,20 @@ def _walk(pos, bars, now):
 def open_position(coin, v, opened_by="entry", now=None):
     now = now or time.time()
     acc = account()
-    if acc["open"] >= MAX_OPEN or db.q("SELECT id FROM positions WHERE coin=? AND status='open'", (coin,)):
+    mine = opened_by == "you"
+    n = db.q("SELECT COUNT(*) n FROM positions WHERE status='open' AND " + ("opened_by='you'" if mine else "COALESCE(opened_by,'')!='you'"))[0]["n"]
+    if db.q("SELECT id FROM positions WHERE coin=? AND status='open' AND " + ("opened_by='you'" if mine else "COALESCE(opened_by,'')!='you'"), (coin,)):
+        LAST_ERR["msg"] = f"כבר יש פוזיציה פתוחה על {coin} — סגור אותה (✕) קודם"
+        return None
+    if n >= (MAX_MINE if mine else MAX_OPEN):
+        LAST_ERR["msg"] = f"הגעת למקסימום {MAX_MINE} עסקאות פתוחות שלך" if mine else "הסוכנים במקסימום פוזיציות"
         return None
     price, sl, tp, side = v["entry"], v["sl"], v["tp"], v["side"]
     risk_usd = max(5.0, acc["equity"] * RISK_PCT)
     qty = risk_usd / (abs(price - sl) or 1e-9)
     notional = min(qty * price, max(0.0, acc["free"]) * LEV)
     if notional <= 1:
+        LAST_ERR["msg"] = "אין מספיק יתרה פנויה בתיק הדמו — סגור עסקה או אפס את התיק"
         return None
     qty = notional / price
     fee = notional * (C.FEES["futures"]["taker"] + C.SLIP)
@@ -96,6 +105,7 @@ def manual_open(coin, side, style=None, now=None):
     ctx = X.context(coin)
     price = ctx.get("price")
     if not price:
+        LAST_ERR["msg"] = "אין מחיר חי למטבע הזה כרגע"
         return None
     df = X.candles(coin, st["tfs"][0], 60)
     atr = float((df["high"] - df["low"]).tail(14).mean()) if df is not None and len(df) else price * 0.01
@@ -103,7 +113,7 @@ def manual_open(coin, side, style=None, now=None):
     tp_d = (st["tp"] + 0.3) * sl_d
     v = dict(symbol=coin + "USDT", side=side, entry=float(price), sl=float(price - side * sl_d),
              tp=float(price + side * tp_d), rr=round(tp_d / sl_d, 2), style=style, exp_h=st["exp_h"])
-    return open_position(coin, v, "entry", now)
+    return open_position(coin, v, "you", now)
 
 
 def close_position(pos, px, reason, now):
@@ -164,7 +174,7 @@ def tick(style=None, now=None):
         v = _verdict(coin, style)
         if v.get("error") or v.get("action") != "trade":
             continue
-        has = db.q("SELECT id FROM positions WHERE coin=? AND status='open'", (coin,))
+        has = db.q("SELECT id FROM positions WHERE coin=? AND status='open' AND COALESCE(opened_by,'')!='you'", (coin,))
         if not has:
             open_position(coin, v, "entry", now)
         else:
@@ -188,7 +198,7 @@ def _spark(coin, style):
 
 def _coin_card(coin, style):
     v = _verdict(coin, style); ctx = v.get("ctx") or X.context(coin)
-    pos = db.q("SELECT * FROM positions WHERE coin=? AND status='open'", (coin,))
+    pos = db.q("SELECT * FROM positions WHERE coin=? AND status='open' ORDER BY (opened_by='you') DESC, id", (coin,))
     pos = pos[0] if pos else None
     long_n = sum(1 for a in v.get("agents", []) if a.get("bias", 0) > 0)
     short_n = sum(1 for a in v.get("agents", []) if a.get("bias", 0) < 0)
@@ -262,7 +272,7 @@ def _positions():
     return out
 
 
-def _history(n=30):
+def _history(n=60):
     return [dict(id=p["id"], coin=p["coin"], side=p["side"], qty=p["qty"], entry=p["entry"], exit=p["exit_px"],
                  pnl=round(p["pnl"] or 0, 2), fees=round(p["fees"] or 0, 4), reason=p["exit_reason"],
                  ts=p["ts"], exit_ts=p["exit_ts"], agent=p["opened_by"] or "entry")

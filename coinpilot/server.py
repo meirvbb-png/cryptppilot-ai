@@ -121,14 +121,17 @@ async def room_open(symbol: str, side: str = "long"):
     s = 1 if side in ("long", "buy", "1") else -1
     pid = await asyncio.to_thread(R.manual_open, X.norm(symbol), s)
     if not pid:
-        raise HTTPException(400, "לא נפתחה עסקה (אין יתרה / כבר פתוחה / מקסימום פוזיציות / אין מחיר)")
+        raise HTTPException(400, R.LAST_ERR["msg"] or "לא נפתחה עסקה")
     return dict(position_id=pid, side=s)
 
 
 @app.post("/api/room/close/{symbol}")
-async def room_close(symbol: str):
+async def room_close(symbol: str, id: int = 0):
     coin = X.norm(symbol)
-    rows = await asyncio.to_thread(db.q, "SELECT * FROM positions WHERE coin=? AND status='open'", (coin,))
+    if id:
+        rows = await asyncio.to_thread(db.q, "SELECT * FROM positions WHERE id=? AND status='open'", (id,))
+    else:
+        rows = await asyncio.to_thread(db.q, "SELECT * FROM positions WHERE coin=? AND status='open' ORDER BY (opened_by='you') DESC, id", (coin,))
     if not rows:
         raise HTTPException(404, "אין פוזיציה פתוחה למטבע הזה")
     pos = rows[0]
@@ -145,7 +148,7 @@ async def analyze_paper(symbol: str, style: str = "day"):
     r = await asyncio.to_thread(AG.analyze, symbol, style)
     if r.get("action") != "trade":
         raise HTTPException(400, "אין עסקה לפתוח כרגע")
-    pid = await asyncio.to_thread(R.open_position, X.norm(symbol), r, "entry")
+    pid = await asyncio.to_thread(R.open_position, X.norm(symbol), r, "you")
     if not pid:
-        raise HTTPException(400, "לא נפתחה עסקה (אין יתרה/כבר פתוחה/מחוץ לטווח)")
+        raise HTTPException(400, R.LAST_ERR["msg"] or "לא נפתחה עסקה")
     return dict(position_id=pid)

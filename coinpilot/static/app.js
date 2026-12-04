@@ -3,9 +3,9 @@
    with a Gemini-style agent sidebar. Pure DOM + canvas, no libraries. */
 const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
-const S = { snap: null, style: "day", bp: "pos", busy: {}, upHist: {}, eqHist: [], seen: 0, cur: {}, reply: null, sel: null };
+const S = { snap: null, style: "day", bp: "mine", busy: {}, upHist: {}, eqHist: [], seen: 0, cur: {}, reply: null, sel: null };
 const AG = ["entry", "scalper", "hedge", "risk", "exit", "news"];
-const COL = { entry: "#22ab94", scalper: "#d500f9", hedge: "#7c4dff", risk: "#ff6d00", exit: "#00c853", news: "#ffd600" };
+const COL = { you: "#131722", entry: "#22ab94", scalper: "#d500f9", hedge: "#7c4dff", risk: "#ff6d00", exit: "#00c853", news: "#ffd600" };
 const STYLES = [["scalp", "scalp"], ["day", "day"], ["swing", "swing"]];
 const COINCOL = { BTC: "#f7931a", ETH: "#627eea", SOL: "#9945ff", XRP: "#23292f", DOGE: "#c2a633", PEPE: "#4c9a2a", BNB: "#f3ba2f", ADA: "#0033ad" };
 
@@ -269,7 +269,8 @@ function paintGrid() {
   const s = S.snap; if (!s) return;
   const coins = s.coins.slice(0, 6);
   ensureCells(coins);
-  const byCoin = {}; (s.positions || []).forEach(p => (byCoin[p.coin] = p));
+  const byCoin = {}, mineBy = {};
+  (s.positions || []).forEach(p => { if (!byCoin[p.coin] || p.agent === "you") byCoin[p.coin] = p; if (p.agent === "you") mineBy[p.coin] = p; });
   coins.forEach(c => {
     const cell = document.querySelector(`.cell[data-coin="${c.coin}"]`); if (!cell) return;
     const K = c.candles || [], k = K[K.length - 1];
@@ -278,9 +279,9 @@ function paintGrid() {
     $(".t .d", cell).style.background = c.chg24 == null || c.chg24 >= 0 ? "#089981" : "#f23645";
     $(".ohlc", cell).innerHTML = k ? `O <b class="${k[4] >= k[1] ? "up" : "dn"}">${fmt(k[1])}</b> H <b class="${k[4] >= k[1] ? "up" : "dn"}">${fmt(k[2])}</b> L <b class="${k[4] >= k[1] ? "up" : "dn"}">${fmt(k[3])}</b> C <b class="${k[4] >= k[1] ? "up" : "dn"}">${fmt(k[4])}</b>`
       + (c.chg24 != null ? ` <b class="${c.chg24 >= 0 ? "up" : "dn"}">${c.chg24 >= 0 ? "+" : ""}${c.chg24.toFixed(2)}%</b>` : "") : "";
-    $(".pxx", cell).textContent = pos ? (pos.side > 0 ? "LONG " : "SHORT ") + sgn(pos.upnl) : "—";
+    $(".pxx", cell).textContent = pos ? (pos.agent === "you" ? "YOU " : "") + (pos.side > 0 ? "LONG " : "SHORT ") + sgn(pos.upnl) : "—";
     $(".pxx", cell).className = "pxx num " + (pos ? (pos.upnl >= 0 ? "up" : "dn") : "");
-    cell.querySelectorAll(".tb button").forEach(b => b.classList.toggle("off", !!(S.busy[c.coin] || pos)));
+    cell.querySelectorAll(".tb button").forEach(b => b.classList.toggle("off", !!(S.busy[c.coin] || mineBy[c.coin])));
     drawCell(cell, c, pos);
     pinsFor(cell, c, pos);
   });
@@ -307,7 +308,7 @@ function paintStrip() {
     <span>Win rate<b class="num">${a.win != null ? a.win + "%" : "—"}</b></span>
     <span>Fees<b class="num">${usd(t.fees || 0)}</b></span>`;
 }
-const TABS = [["pos", "Positions"], ["ord", "Orders"], ["hist", "Order History"], ["bal", "Balance History"], ["jr", "Trading Journal"]];
+const TABS = [["mine", "My Trades"], ["pos", "Positions"], ["ord", "Orders"], ["hist", "Order History"], ["bal", "Balance History"], ["jr", "Trading Journal"]];
 function agPill(ag) { return `<span class="agp ${ag}" style="background:${COL[ag] || "#787b86"}">${esc(ag)}</span>`; }
 function coinIc(c) { return `<span class="ic" style="background:${COINCOL[c] || "#787b86"}">${esc(c.slice(0, 1))}</span>`; }
 function hhmm(ts) { if (!ts) return "—"; const d = new Date(ts * 1000); return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); }
@@ -317,14 +318,16 @@ function paintBottom() {
   $("#bptabs").innerHTML = TABS.map(([k, l]) => `<button class="${S.bp === k ? "on" : ""}" onclick="setBp('${k}')">${l}${k === "pos" && P.length ? " " + P.length : ""}</button>`).join("")
     + `<span class="sp"></span><span class="ag">Agents ${s.running ? 6 : 0}/6 · ${live} active</span>`;
   let h = "";
-  if (S.bp === "pos") {
+  if (S.bp === "mine") {
+    h = mineTable(s);
+  } else if (S.bp === "pos") {
     h = P.length ? `<table><tr><th>Symbol</th><th>Side</th><th>Size</th><th>Entry</th><th>Take Profit</th><th>Stop Loss</th><th>Last</th><th>Unrealized P&amp;L</th><th>Agent</th><th></th></tr>` +
       P.map(p => `<tr><td>${coinIc(p.coin)}<b>${esc(p.symbol)}</b></td>
         <td class="side ${p.side > 0 ? "l" : "s"}">${p.side > 0 ? "Long" : "Short"}</td>
         <td class="num">${fmt(p.qty)}</td><td class="num">${fmt(p.entry)}</td>
         <td class="num up">${fmt(p.tp)}</td><td class="num dn">${fmt(p.sl)}${p.be ? " · BE" : ""}</td><td class="num">${fmt(p.last)}</td>
         <td class="num ${p.upnl >= 0 ? "up" : "dn"}">${spark(S.upHist[p.id], p.upnl >= 0 ? "#089981" : "#f23645", 54, 14)} ${sgn(p.upnl)}</td>
-        <td>${agPill(p.agent)}</td><td><button class="xx" title="Close" onclick="closeTrade('${esc(p.coin)}')">✕</button></td></tr>`).join("") + `</table>`
+        <td>${agPill(p.agent)}</td><td><button class="xx" title="Close" onclick="closeTrade('${esc(p.coin)}',${p.id})">✕</button></td></tr>`).join("") + `</table>`
       : `<div class="emptyrow">No open positions. Agents will click BUY/SELL when a setup appears — or click one yourself on a chart.</div>`;
   } else if (S.bp === "ord") {
     const O = s.coins.filter(c => c.action === "trade" && !c.position);
@@ -422,13 +425,14 @@ function paint() {
 /* ---------- actions ---------- */
 async function openTrade(coin, side) {
   if (S.busy[coin]) return; S.busy[coin] = true; paint();
-  try { await api(`/api/room/open/${encodeURIComponent(coin)}?side=${side}`, { method: "POST" }); }
-  catch (e) { alert("Order rejected: " + (e.error || e.detail || "")); }
-  S.busy[coin] = false; await poll();
+  let ok = false;
+  try { await api(`/api/room/open/${encodeURIComponent(coin)}?side=${side}`, { method: "POST" }); ok = true; }
+  catch (e) { alert("לא נפתחה עסקה: " + (e.detail || e.error || "")); }
+  S.busy[coin] = false; if (ok) S.bp = "mine"; await poll(); if (ok) showMine();
 }
-async function closeTrade(coin) {
-  try { await api(`/api/room/close/${encodeURIComponent(coin)}`, { method: "POST" }); }
-  catch (e) { alert("Close failed: " + (e.error || e.detail || "")); }
+async function closeTrade(coin, id) {
+  try { await api(`/api/room/close/${encodeURIComponent(coin)}${id ? "?id=" + id : ""}`, { method: "POST" }); }
+  catch (e) { alert("לא נסגר: " + (e.detail || e.error || "")); }
   await poll();
 }
 async function toggleRoom() {
@@ -437,6 +441,23 @@ async function toggleRoom() {
   await poll();
 }
 function setStyle(k) { S.style = k; api(`/api/room/style/${k}`, { method: "POST" }).then(poll); }
+function showMine() { const t = $("#bptabs"); if (t) t.scrollIntoView({ behavior: "smooth", block: "start" }); }
+function mineTable(s) {
+  const P = (s.positions || []).filter(p => p.agent === "you"), H = (s.history || []).filter(p => p.agent === "you");
+  const real = H.reduce((a, p) => a + p.pnl, 0), un = P.reduce((a, p) => a + p.upnl, 0);
+  let h = `<div class="emptyrow" style="padding:7px 10px">Your trades · open <b>${P.length}</b> · unrealized <b class="${un >= 0 ? "up" : "dn"}">${sgn(un)}</b> · closed <b>${H.length}</b> · realized <b class="${real >= 0 ? "up" : "dn"}">${sgn(real)}</b></div>`;
+  if (!P.length && !H.length) return h + `<div class="emptyrow">You haven't traded yet. Press <b style="color:#2962ff">BUY</b> or <b style="color:#f23645">SELL</b> on any chart — your trade will appear here.</div>`;
+  h += `<table><tr><th>Status</th><th>Symbol</th><th>Side</th><th>Size</th><th>Entry</th><th>TP</th><th>SL</th><th>Last / Exit</th><th>P&amp;L</th><th></th></tr>`;
+  h += P.map(p => `<tr><td><b style="color:#2962ff">OPEN</b></td><td>${coinIc(p.coin)}<b>${esc(p.symbol)}</b></td><td class="side ${p.side > 0 ? "l" : "s"}">${p.side > 0 ? "Long" : "Short"}</td>
+      <td class="num">${fmt(p.qty)}</td><td class="num">${fmt(p.entry)}</td><td class="num up">${fmt(p.tp)}</td><td class="num dn">${fmt(p.sl)}${p.be ? " · BE" : ""}</td>
+      <td class="num">${fmt(p.last)}</td><td class="num ${p.upnl >= 0 ? "up" : "dn"}">${spark(S.upHist[p.id], p.upnl >= 0 ? "#089981" : "#f23645", 54, 14)} ${sgn(p.upnl)}</td>
+      <td><button class="xx" title="Close" onclick="closeTrade('${esc(p.coin)}',${p.id})">✕</button></td></tr>`).join("");
+  h += H.map(p => `<tr><td class="mut">${hhmm(p.exit_ts)} · ${({ tp: "take profit", sl: "stop", stall: "stalled", expired: "expired", manual: "closed" })[p.reason] || esc(p.reason)}</td>
+      <td>${coinIc(p.coin)}<b>${esc(pair(p.coin))}</b></td><td class="side ${p.side > 0 ? "l" : "s"}">${p.side > 0 ? "Long" : "Short"}</td>
+      <td class="num">${fmt(p.qty)}</td><td class="num">${fmt(p.entry)}</td><td class="mut">—</td><td class="mut">—</td><td class="num">${fmt(p.exit)}</td>
+      <td class="num ${p.pnl >= 0 ? "up" : "dn"}">${sgn(p.pnl)}</td><td></td></tr>`).join("");
+  return h + `</table>`;
+}
 function setBp(k) { S.bp = k; if (S.snap) paintBottom(); }
 
 /* the "Ask Gemini" box: type a coin → the 9-agent analyzer answers in the sidebar */
@@ -462,9 +483,10 @@ async function ask() {
   paintSide();
 }
 async function paperAsk(sym) {
-  try { await api(`/api/analyze/paper/${encodeURIComponent(sym)}?style=${S.snap.style}`, { method: "POST" }); S.reply = ""; S.bp = "pos"; }
-  catch (e) { alert("Not opened: " + (e.detail || e.error || "")); }
-  await poll();
+  let ok = false;
+  try { await api(`/api/analyze/paper/${encodeURIComponent(sym)}?style=${S.snap.style}`, { method: "POST" }); S.reply = ""; S.bp = "mine"; ok = true; }
+  catch (e) { alert("לא נפתחה עסקה: " + (e.detail || e.error || "")); }
+  await poll(); if (ok) showMine();
 }
 
 async function poll() {
