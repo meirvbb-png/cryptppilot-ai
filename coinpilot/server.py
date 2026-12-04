@@ -14,6 +14,13 @@ TICK_SECONDS = 20
 
 @asynccontextmanager
 async def lifespan(app):
+    # 24/7 auto-scanner: unless told to boot paused, start the room trading right away
+    # (ephemeral storage resets the flag on every restart, so we re-arm it here).
+    if C.AUTORUN and not db.get("running", False):
+        try:
+            R.set_running(True)
+        except Exception as e:
+            log.warning("autorun: %s", e)
     task = asyncio.create_task(_loop())
     try:
         yield

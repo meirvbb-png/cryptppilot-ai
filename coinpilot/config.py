@@ -20,6 +20,11 @@ WATCHLIST = [s.strip().upper() for s in os.environ.get(
 
 DEFAULT_STYLE = os.environ.get("CP_STYLE", "day")
 
+# 24/7 auto-scanner: start the room trading on boot without anyone pressing "start".
+# The demo storage is ephemeral (/tmp on the cloud), so the running flag resets on every
+# restart — this turns it back on automatically. Set CP_AUTORUN=0 to boot paused.
+AUTORUN = os.environ.get("CP_AUTORUN", "1").strip().lower() not in ("0", "false", "no", "off", "")
+
 
 def token():
     t = os.environ.get("CP_TOKEN", "")

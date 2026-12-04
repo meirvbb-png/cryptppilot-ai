@@ -42,7 +42,12 @@ run "
   }
 "
 
-# Optional: AI news agent (Groq, free). Put your key in CP_LLM_KEY to turn it on. Stays private on the tablet.
+# Optional: AI news agent. Put your key in CP_LLM_KEY to turn it on. Stays private on the tablet.
+# Works with any OpenAI-compatible provider — just set the three CP_LLM_* vars:
+#   Groq (free, default):  CP_LLM_BASE=https://api.groq.com/openai/v1              CP_LLM_MODEL=openai/gpt-oss-120b
+#   Google Gemini (free):  CP_LLM_BASE=https://generativelanguage.googleapis.com/v1beta/openai  CP_LLM_MODEL=gemini-2.0-flash
+#     (get a free key at https://aistudio.google.com/apikey — no OAuth, no account-ban risk)
+#   OpenAI:                CP_LLM_BASE=https://api.openai.com/v1                   CP_LLM_MODEL=gpt-4o-mini
 LLM_KEY="${CP_LLM_KEY:-}"
 LLM_BASE="${CP_LLM_BASE:-https://api.groq.com/openai/v1}"
 LLM_MODEL="${CP_LLM_MODEL:-openai/gpt-oss-120b}"

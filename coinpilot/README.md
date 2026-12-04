@@ -16,6 +16,19 @@ CP_TOKEN=secret python -m coinpilot.main      # http://localhost:8300/?token=sec
 - `CP_PORT` / `PORT` — פורט (ברירת מחדל 8300).
 - `CP_DATA_DIR` — תיקיית הנתונים (SQLite + טוקן).
 - `CP_WATCHLIST` — רשימת מטבעות, מופרדת בפסיקים (ברירת מחדל `BTC,ETH,SOL,BNB,XRP,DOGE,PEPE,ADA`).
+- `CP_AUTORUN` — סורק אוטומטי 24/7: החדר מתחיל לסחור מיד בעלייה (ברירת מחדל `1`). `CP_AUTORUN=0` מעלה בהשהיה.
+- `CP_LLM_KEY` / `CP_LLM_BASE` / `CP_LLM_MODEL` — סוכן "חדשות AI" (כל ספק תואם-OpenAI). בלי מפתח הסוכן כבוי ובמקומו רץ מדד פחד/חמדנות.
+
+### סוכן החדשות (אופציונלי, חינמי)
+עובד עם כל ספק תואם-OpenAI — רק מחליפים שלושה משתנים:
+
+| ספק | `CP_LLM_BASE` | `CP_LLM_MODEL` | מפתח |
+|---|---|---|---|
+| **Groq** (ברירת מחדל) | `https://api.groq.com/openai/v1` | `openai/gpt-oss-120b` | https://console.groq.com/keys |
+| **Google Gemini** | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.0-flash` | https://aistudio.google.com/apikey |
+| **OpenAI** | `https://api.openai.com/v1` | `gpt-4o-mini` | https://platform.openai.com |
+
+מודלי reasoning (gpt-oss, qwen3, o1/o3) מקבלים אוטומטית `reasoning_effort=low` כדי שלא יבלעו את תקציב ה-tokens.
 
 ## מבנה
 - `data.py` — שכבת נתונים: MEXC → Bybit → CoinGecko, Fear&Greed, long/short, עם מטמון ונפילה חיננית.
