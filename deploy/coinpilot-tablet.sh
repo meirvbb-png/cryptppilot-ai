@@ -87,45 +87,36 @@ exec bash -c "\$(curl -fsSL https://raw.githubusercontent.com/meirvbb-png/cryptp
 BOOT
 chmod +x "$HOME/.termux/boot/coinpilot-boot.sh" 2>/dev/null || true
 
-start_app() {
-  run "
-    cd /root/cryptppilot-ai
-    pkill -f 'coinpilot.main' 2>/dev/null || true
-    sleep 1
-    CP_TOKEN=$TOKEN CP_PORT=$PORT CP_DATA_DIR=/root/coinpilot_data \
-    CP_LLM_KEY='$LLM_KEY' CP_LLM_BASE='$LLM_BASE' CP_LLM_MODEL='$LLM_MODEL' \
-      nohup .venv/bin/python -m coinpilot.main >/root/coinpilot.log 2>&1 &
-    sleep 3
-  "
-}
-
-start_app
 echo "=================================================================="
-echo "  ✅ CoinPilot רץ על הטבלט — כל הסוכנים עם נתונים מלאים (כולל 🐋)."
+echo "  ✅ CoinPilot עולה על הטבלט — כל הסוכנים עם נתונים מלאים (כולל 🐋)."
 echo "  פתח בדפדפן:  http://localhost:$PORT/?token=$TOKEN"
-echo "  עדכון אוטומטי פעיל: אני דוחף קוד ל-GitHub, הטבלט מושך כל דקה."
-echo "  🔁 חיבור קבוע: הותקן סקריפט הפעלה-בעלייה (~/.termux/boot/)."
-echo "     כדי שיעבוד אחרי כיבוי/הדלקה — התקן פעם אחת את האפליקציה החינמית"
-echo "     'Termux:Boot' (מ-F-Droid), פתח אותה פעם אחת, וזהו — ידלק לבד תמיד."
-echo "  השאר את החלון פתוח (או סמוך על Termux:Boot). לעצור: Ctrl+C"
+echo "  🔁 עדכון אוטומטי + הפעלה-בעלייה (Termux:Boot) פעילים."
+echo "     ל-Termux:Boot: התקן פעם אחת את האפליקציה החינמית (F-Droid) ופתח אותה."
+echo "  השאר את החלון פתוח. לעצור: Ctrl+C."
 echo "=================================================================="
 
-LAST=""
-while true; do
-  NEW=$(run "
-    cd /root/cryptppilot-ai 2>/dev/null || exit 0
-    git fetch -q origin $BRANCH 2>/dev/null
-    L=\$(git rev-parse HEAD 2>/dev/null); R=\$(git rev-parse origin/$BRANCH 2>/dev/null)
-    if [ \"\$L\" != \"\$R\" ]; then
-      git reset --hard -q origin/$BRANCH
-      cmp -s coinpilot/requirements.txt .venv/cp-installed.txt || { .venv/bin/pip install -q -r coinpilot/requirements.txt && cp coinpilot/requirements.txt .venv/cp-installed.txt; }
-      echo \"\$R\"
-    fi
-  " 2>/dev/null)
-  if [ -n "$NEW" ] && [ "$NEW" != "$LAST" ]; then
-    echo "[$(date +%H:%M)] קוד חדש (${NEW:0:7}) — מפעיל מחדש…"
-    start_app
-    LAST="$NEW"
-  fi
-  sleep 60
-done
+# Run the app in the FOREGROUND of a single long-lived proot session, so proot never
+# tears the Debian guest down and kills Python (that was the 'terminated with signal 15').
+# A git-update watcher runs as a background job INSIDE the same guest and restarts the app
+# when new code is pushed; the foreground loop restarts the app if it ever exits.
+exec proot-distro login debian -- bash -lc "
+  cd /root/cryptppilot-ai || exit 1
+  export CP_TOKEN='$TOKEN' CP_PORT='$PORT' CP_DATA_DIR=/root/coinpilot_data
+  export CP_LLM_KEY='$LLM_KEY' CP_LLM_BASE='$LLM_BASE' CP_LLM_MODEL='$LLM_MODEL'
+  ( while true; do
+      sleep 60
+      git fetch -q origin $BRANCH 2>/dev/null || continue
+      L=\$(git rev-parse HEAD 2>/dev/null); R=\$(git rev-parse origin/$BRANCH 2>/dev/null)
+      if [ -n \"\$R\" ] && [ \"\$L\" != \"\$R\" ]; then
+        git reset --hard -q origin/$BRANCH
+        cmp -s coinpilot/requirements.txt .venv/cp-installed.txt || { .venv/bin/pip install -q -r coinpilot/requirements.txt && cp coinpilot/requirements.txt .venv/cp-installed.txt; }
+        echo '[עדכון] קוד חדש נמשך — מפעיל מחדש…'
+        pkill -f coinpilot.main 2>/dev/null || true
+      fi
+    done ) &
+  while true; do
+    .venv/bin/python -m coinpilot.main
+    echo '[אזהרה] האפליקציה נעצרה — מפעיל מחדש בעוד 3 שניות…'
+    sleep 3
+  done
+"
