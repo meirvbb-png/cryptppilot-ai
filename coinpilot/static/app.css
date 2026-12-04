@@ -547,3 +547,13 @@ html.dark img,html.dark .ic,html.dark .bnav i,html.dark .thm,html.dark .cur svg{
 .sgtake.bu{background:#2962ff}.sgtake.s{background:#f23645}
 .sgc{display:inline-block;background:#f0f3fa;border-radius:10px;padding:1px 8px;margin:2px;font-size:12px}.sgc i{font-style:normal}
 @media (max-width:700px){.sgl{grid-template-columns:1fr;padding:6px}}
+
+/* ================= v12: TradingView-style full chart ================= */
+.cvgo{position:absolute;right:76px;bottom:34px;z-index:3;width:34px;height:34px;border-radius:50%;border:1px solid #e0e3eb;background:#fff;
+  font-size:18px;font-weight:700;color:#2962ff;box-shadow:0 2px 8px #0002;cursor:pointer;display:none;padding:0;line-height:1}
+.cvgo.on{display:block}
+.cvleg{position:absolute;left:8px;top:6px;z-index:2;font-size:11px;color:#50535e;pointer-events:none;display:flex;flex-direction:column;gap:2px}
+.cvleg div{background:#ffffffd9;border-radius:5px;padding:1px 6px;width:fit-content}
+#cvlay button.on{background:#7c4dff;color:#fff}
+#cvdraw button{min-width:28px}
+@media (max-width:700px){.cvgo{right:70px;bottom:30px}.cvleg{font-size:10px;max-width:70%}}

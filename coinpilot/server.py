@@ -132,7 +132,13 @@ async def chart(symbol: str, tf: str = "1h", end: int = 0, bars: int = 400, pf: 
         raise HTTPException(404, f"אין נתוני גרף ל-{coin} בטווח הזה")
     pos = await asyncio.to_thread(db.q, "SELECT id,side,entry,sl,tp,ts,opened_by,status,trail FROM positions WHERE coin=? AND status IN ('open','pending') AND pf=?", (coin, pf))
     al = await asyncio.to_thread(db.q, "SELECT id,price,dir,note FROM alerts WHERE coin=? AND status='active'", (coin,))
-    return dict(coin=coin, tf=tf, source=src, candles=rows, positions=pos, alerts=al)
+    hist = await asyncio.to_thread(db.q, "SELECT id,side,entry,exit_px,ts,exit_ts,pnl,opened_by,exit_reason FROM positions "
+                                         "WHERE coin=? AND status='closed' AND pf=? ORDER BY exit_ts DESC LIMIT 200", (coin, pf))
+    try:
+        sig = await asyncio.to_thread(db.q, "SELECT id,ts,side,entry,sl,tp,status,trigger FROM signals WHERE coin=? ORDER BY id DESC LIMIT 60", (coin,))
+    except Exception:
+        sig = []
+    return dict(coin=coin, tf=tf, source=src, candles=rows, positions=pos, alerts=al, history=hist, signals=sig)
 
 
 @app.post("/api/review/{pid}")
@@ -365,14 +371,14 @@ def health():
         R.account(1); R.portfolios_summary(); checks["room"] = True
     except Exception:
         checks["room"] = False
-    checks["ui"] = all((STATIC / f).exists() for f in ("index.html", "app.js", "v9.js", "v10.js", "v11.js", "viewer.js", "ind.js", "app.css"))
+    checks["ui"] = all((STATIC / f).exists() for f in ("index.html", "app.js", "v9.js", "v10.js", "v11.js", "v12.js", "viewer.js", "ind.js", "app.css"))
     ok = all(checks.values())
     guard = []
     try:
         guard = (C.DATA_DIR / "guard.log").read_text().strip().splitlines()[-5:]
     except Exception:
         pass
-    return JSONResponse(dict(ok=ok, checks=checks, version="v11", guard=guard), status_code=200 if ok else 503)
+    return JSONResponse(dict(ok=ok, checks=checks, version="v12", guard=guard), status_code=200 if ok else 503)
 
 
 @app.get("/api/signals")

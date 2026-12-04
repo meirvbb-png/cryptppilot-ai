@@ -32,11 +32,16 @@ function vEl() {
       <label class="cvlab">Date <input type="date" id="cvdate" onchange="vDate(this.value)"></label>
       <button class="cvnow" onclick="vNow()">● Live</button>
       <button class="cvind" onclick="indMenu(event)">ƒx Indicators</button>
+      <div class="seg" id="cvlay"><button data-l="smc" onclick="vLay('smc')" title="The structure the agents trade from">🧠 Agents' view</button><button data-l="hist" onclick="vLay('hist')" title="Your and the agents' past trades + scanner signals">📍 Trades</button></div>
       <div class="seg" id="cvdraw" title="Drawing tools — saved per coin">
-        <button data-t="trend" onclick="vTool('trend')">╱ Trend</button><button data-t="hline" onclick="vTool('hline')">― Level</button>
-        <button data-t="erase" onclick="vTool('erase')">⌫ Erase</button><button onclick="vClearDraw()">🗑</button></div>
+        <button data-t="trend" onclick="vTool('trend')" title="Trend line">╱</button><button data-t="hline" onclick="vTool('hline')" title="Horizontal level">―</button>
+        <button data-t="rect" onclick="vTool('rect')" title="Zone (rectangle)">▭</button><button data-t="fib" onclick="vTool('fib')" title="Fibonacci retracement">Fib</button>
+        <button data-t="long" onclick="vTool('long')" title="Long position (risk / reward)">⬆L</button><button data-t="short" onclick="vTool('short')" title="Short position (risk / reward)">⬇S</button>
+        <button data-t="ruler" onclick="vTool('ruler')" title="Measure (% · bars · time)">📏</button><button data-t="text" onclick="vTool('text')" title="Text note">T</button>
+        <button data-t="erase" onclick="vTool('erase')" title="Erase a drawing">⌫</button><button onclick="vClearDraw()" title="Delete all drawings">🗑</button></div>
     </div>
-    <div class="cvbody"><canvas id="cvc"></canvas><div class="cvmsg" id="cvmsg"></div>
+    <div class="cvbody"><canvas id="cvc"></canvas><div class="cvmsg" id="cvmsg"></div><div class="cvleg" id="cvleg"></div>
+      <button class="cvgo" id="cvgo" title="Scroll to the latest candle" onclick="vToNow()">»</button>
       <div class="cvzoom"><button title="Zoom out" onclick="vZoom(1.25,1)">−</button><button title="Zoom in" onclick="vZoom(0.8,1)">+</button>
         <button title="Reset view" onclick="vFit()">⟲</button><button class="au" id="cvauto" title="Auto-scale prices" onclick="vAuto()">A</button></div></div>
     <div class="cvf">
@@ -88,12 +93,16 @@ async function vLoad(reset, quiet) {
   vChrome();
   try {
     const d = await vFetch(V.end, V.bars);
-    const keepView = !reset && V.K.length && V.i1 >= V.K.length - 1;
-    const span = V.i1 - V.i0;
-    V.K = d.candles; V.src = d.source; V.pos = d.positions || []; V.al = d.alerts || []; V.older = true; V.err = "";
+    const L0 = V.K.length - 1, follow = !reset && V.K.length && V.i1 >= L0, span = V.i1 - V.i0, margin = V.i1 - L0;
+    const keepT = !reset && V.K.length && !follow ? V.K[Math.max(0, Math.min(L0, V.i0))][0] : null;
+    // a refresh keeps the older candles you already scrolled through; only the newest part is replaced
+    V.K = !reset && V.K.length && d.candles.length ? V.K.filter(k => k[0] < d.candles[0][0]).concat(d.candles) : d.candles; V.src = d.source; V.pos = d.positions || []; V.al = d.alerts || []; V.hist = d.history || []; V.sigs = d.signals || [];
+    V.older = true; V.err = ""; V.newer = !!V.end;
     if (reset) V.yr = null;
-    if (reset || !keepView) { V.i1 = V.K.length - 1; V.i0 = Math.max(0, V.i1 - Math.min(V.K.length - 1, vDefaultSpan())); }
-    else { V.i1 = V.K.length - 1; V.i0 = Math.max(0, V.i1 - span); }
+    const L = V.K.length - 1;
+    if (reset) { const sp = Math.min(L, vDefaultSpan()); V.i1 = L + V_MARGIN; V.i0 = Math.max(0, V.i1 - sp); }
+    else if (follow) { V.i1 = L + margin; V.i0 = Math.max(0, V.i1 - span); }
+    else { V.i0 = Math.max(0, Math.round(tsIndex(V.K, keepT, V_TFSEC[V.tf]))); V.i1 = V.i0 + span; }
     vMsg("");
   } catch (e) { V.err = e.message; if (!quiet) { V.K = []; vMsg(e.message); } }
   V.loading = false; vChrome(); vDraw();
@@ -108,6 +117,36 @@ async function vLoadOlder() {
     else { V.K = old.concat(V.K); V.i0 += old.length; V.i1 += old.length; }
   } catch (e) { V.older = false; }
   V.loading = false; vDraw();
+}
+/* TradingView-style view: the window may run past the last candle (empty space on the right, like TV),
+   and in history mode reaching the right edge loads the newer candles until you are back at "now" */
+const V_MARGIN = 6;
+function vMaxI1(span) { return V.K.length - 1 + Math.max(V_MARGIN, Math.floor(span * 0.85)); }
+function vView(i0, span) {
+  span = Math.max(8, Math.min(Math.max(8, V.K.length + 40), Math.round(span)));
+  i0 = Math.max(0, Math.min(vMaxI1(span) - span, Math.round(i0)));
+  V.i0 = i0; V.i1 = i0 + span;
+}
+function vToNow() {
+  if (V.end) { vNow(); return; }
+  const span = V.i1 - V.i0; vView(V.K.length - 1 + V_MARGIN - span, span); vDraw();
+}
+async function vLoadNewer() {
+  if (V.loading || !V.newer || !V.K.length || !V.end) return;
+  V.loading = true; vMsg("loading newer candles…");
+  try {
+    const sec = V_TFSEC[V.tf], last = V.K[V.K.length - 1][0], now = Date.now() / 1000;
+    let end = last + sec * 500; const live = end >= now - sec;
+    const d = await vFetch(live ? 0 : end, 500);
+    const nw = d.candles.filter(k => k[0] > last);
+    if (nw.length) {
+      V.K = V.K.concat(nw);
+      if (V.K.length > 4000) { const cut = V.K.length - 4000; V.K = V.K.slice(cut); V.i0 -= cut; V.i1 -= cut; V.older = true; }
+    }
+    if (live || !nw.length) { V.end = 0; V.newer = false; V.pos = d.positions || V.pos; V.hist = d.history || V.hist; V.sigs = d.signals || V.sigs; }
+    else V.end = V.K[V.K.length - 1][0];
+  } catch (e) { V.newer = false; }
+  vMsg(""); V.loading = false; vChrome(); vDraw();
 }
 function vDefaultSpan() { const w = (document.getElementById("cvc") || {}).clientWidth || 800; return Math.max(40, Math.min(V.K.length, Math.round(w / 7))); }
 
@@ -173,8 +212,10 @@ function vDraw() {
   const K = V.K; cv._v = null;
   vQuote();
   if (K.length < 2) return;
-  V.i0 = Math.max(0, Math.min(V.i0, K.length - 2)); V.i1 = Math.max(V.i0 + 1, Math.min(V.i1, K.length - 1));
-  const S0 = V.i0, S1 = V.i1, n = S1 - S0 + 1, vis = K.slice(S0, S1 + 1);
+  V.i0 = Math.max(0, Math.min(V.i0, K.length - 2)); V.i1 = Math.max(V.i0 + 1, Math.min(V.i1, vMaxI1(V.i1 - V.i0)));
+  const L = K.length - 1, S0 = V.i0, S1 = V.i1, E = Math.min(S1, L), n = S1 - S0 + 1, vis = K.slice(S0, E + 1);
+  const sec = V_TFSEC[V.tf], tsAt = i => i <= L ? K[i][0] : K[L][0] + (i - L) * sec;
+  const go = document.getElementById("cvgo"); if (go) go.classList.toggle("on", E < L - 1 || !!V.end || S1 - L > Math.max(V_MARGIN * 2, n * 0.3));
   const OS = IND.oscs(), oscH = Math.max(60, h * 0.16);
   const AXW = 64, AXH = 22, top = 10, volH = OS.length ? Math.max(24, h * 0.07) : Math.max(30, h * 0.13), bot = h - AXH - volH - 6 - OS.length * oscH;
   let mn = Math.min(...vis.map(k => k[3])), mx = Math.max(...vis.map(k => k[2]));
@@ -201,25 +242,25 @@ function vDraw() {
     if ((i % every) !== 0) continue;
     const xx = X(i);
     x.strokeStyle = "#f0f3fa"; x.beginPath(); x.moveTo(xx, top); x.lineTo(xx, h - AXH); x.stroke();
-    x.fillText(vTimeLabel(K[i][0]), xx, h - AXH / 2);
+    x.fillText(vTimeLabel(tsAt(i)), xx, h - AXH / 2);
   }
   x.strokeStyle = "#e0e3eb";
   x.beginPath(); x.moveTo(w - AXW + .5, 0); x.lineTo(w - AXW + .5, h); x.stroke();
   x.beginPath(); x.moveTo(0, h - AXH + .5); x.lineTo(w, h - AXH + .5); x.stroke();
   // volume
   const vmax = Math.max(...vis.map(k => k[5] || 0)) || 1;
-  for (let i = S0; i <= S1; i++) {
+  for (let i = S0; i <= E; i++) {
     const k = K[i], up = k[4] >= k[1], vh = (k[5] || 0) / vmax * volH;
     x.fillStyle = up ? "#08998140" : "#f2364540"; x.fillRect(X(i) - bw / 2, bot + 6 + volH - vh, bw, vh);
   }
   // indicators over all loaded candles so they don't restart at the left edge
   const ID = IND.calc(K);
-  x.save(); x.beginPath(); x.rect(0, 0, w - AXW, bot); x.clip(); IND.overlay(x, ID, S0, S1, X, Y); x.restore();
-  OS.forEach((k, j) => IND.osc(x, k, ID, S0, S1, X, 0, w - AXW, bot + 6 + volH + j * oscH, oscH, false));
+  x.save(); x.beginPath(); x.rect(0, 0, w - AXW, bot); x.clip(); smcDraw(x, K, S0, E, X, Y, w - AXW, cw); IND.overlay(x, ID, S0, E, X, Y); x.restore();
+  OS.forEach((k, j) => IND.osc(x, k, ID, S0, E, X, 0, w - AXW, bot + 6 + volH + j * oscH, oscH, false));
   x.lineWidth = 1;
   // candles (clipped to the price pane)
   x.save(); x.beginPath(); x.rect(0, 0, w - AXW, bot + 4); x.clip();
-  for (let i = S0; i <= S1; i++) {
+  for (let i = S0; i <= E; i++) {
     const k = K[i], up = k[4] >= k[1], col = up ? "#089981" : "#f23645";
     x.strokeStyle = col; x.fillStyle = col;
     x.beginPath(); x.moveTo(X(i), Y(k[2])); x.lineTo(X(i), Y(k[3])); x.stroke();
@@ -248,7 +289,10 @@ function vDraw() {
   (V.al || []).forEach(a => tag(a.price, "#ff9800", `🔔 ${fmt(a.price)}`));
   x.save(); x.beginPath(); x.rect(0, 0, w - AXW, bot); x.clip();
   drawShapes(x, V.draw || [], ts => tsIndex(K, ts, V_TFSEC[V.tf]), X, Y, 0, w - AXW, V.dpend);
+  histDraw(x, K, sec, S0, S1, X, Y, w - AXW);
+  vRulerDraw(x, X, Y, tsAt);
   x.restore();
+  const lg = document.getElementById("cvleg"); if (lg) { const t = [smcLegend(), histLegend()].filter(Boolean); lg.innerHTML = t.map(z => `<div>${esc(z)}</div>`).join(""); lg.style.display = t.length ? "" : "none"; }
   // last price tag
   const last = K[K.length - 1], lup = last[4] >= last[1];
   if (last[4] >= mn && last[4] <= mx) {
@@ -268,17 +312,18 @@ function vDraw() {
       x.fillStyle = "#131722"; x.fillRect(w - AXW + 1, yy - 9, AXW - 2, 18);
       x.fillStyle = "#fff"; x.font = "11px -apple-system,sans-serif"; x.textAlign = "left"; x.fillText(fmt(p), w - AXW + 5, yy);
     }
-    const lab = vTimeLabel(K[V.hover][0], true); x.font = "11px -apple-system,sans-serif";
+    const lab = vTimeLabel(tsAt(V.hover), true); x.font = "11px -apple-system,sans-serif";
     const tw = x.measureText(lab).width + 12;
     x.fillStyle = "#131722"; x.fillRect(Math.max(0, Math.min(w - AXW - tw, xx - tw / 2)), h - AXH + 1, tw, AXH - 2);
     x.fillStyle = "#fff"; x.textAlign = "center"; x.fillText(lab, Math.max(tw / 2, Math.min(w - AXW - tw / 2, xx)), h - AXH / 2);
   }
   if (S0 === 0 && V.older && !V.loading) vLoadOlder();
+  if (V.end && V.newer && E >= L - 2 && !V.loading) vLoadNewer();
 }
 function vQuote() {
   const q = document.getElementById("cvq"); if (!q) return;
   const K = V.K; if (!K.length) { q.innerHTML = ""; return; }
-  const i = V.hover >= 0 && V.hover < K.length ? V.hover : K.length - 1, k = K[i];
+  const i = V.hover >= 0 && V.hover < K.length ? V.hover : K.length - 1, k = K[i];   // in the empty future space show the last candle
   const prev = i > 0 ? K[i - 1][4] : k[1], ch = (k[4] - prev) / prev * 100, cls = ch >= 0 ? "up" : "dn";
   q.innerHTML = `<b>${V.coin}USDT</b> <span class="mut">${vTimeLabel(k[0], true)}</span>
     <span>O <b class="${cls}">${fmt(k[1])}</b></span><span>H <b class="${cls}">${fmt(k[2])}</b></span>
@@ -288,23 +333,22 @@ function vQuote() {
 
 /* ---------- zoom / pan / crosshair (mouse + touch) ---------- */
 function vAuto() { V.yr = null; vDraw(); }
-function vFit() { V.yr = null; V.i1 = V.K.length - 1; V.i0 = Math.max(0, V.i1 - vDefaultSpan()); vDraw(); }
+function vFit() { V.yr = null; const sp = vDefaultSpan(); vView(V.K.length - 1 + V_MARGIN - sp, sp); vDraw(); }
 function vYScale(r0, dy) { const f = Math.exp(dy * 0.005), c = (r0.mn + r0.mx) / 2, h = (r0.mx - r0.mn) / 2 * f; return { mn: c - h, mx: c + h }; }
 function vZoom(factor, anchorFrac) {
-  const span = V.i1 - V.i0, ns = Math.max(8, Math.min(V.K.length - 1, Math.round(span * factor)));
+  const span = V.i1 - V.i0, ns = Math.max(8, Math.min(V.K.length + 40, Math.round(span * factor)));
   const a = V.i0 + span * anchorFrac;
-  V.i0 = Math.round(a - ns * anchorFrac); V.i1 = V.i0 + ns;
-  if (V.i1 > V.K.length - 1) { V.i1 = V.K.length - 1; V.i0 = V.i1 - ns; }
-  if (V.i0 < 0) { V.i0 = 0; V.i1 = Math.min(V.K.length - 1, ns); }
+  vView(a - ns * anchorFrac, ns);
   vDraw();
 }
 function vPan(dxBars) {
   const span = V.i1 - V.i0;
-  V.i0 = Math.max(0, Math.min(V.K.length - 1 - span, V.i0 - dxBars)); V.i1 = V.i0 + span; vDraw();
+  vView(V.i0 - dxBars, span); vDraw();
 }
 function vGestures(cv) {
   let drag = null, pinch = null;
   const idx = cx => { const v = cv._v; if (!v) return -1; return Math.max(v.S0, Math.min(v.S1, Math.floor(cx / v.cw) + v.S0)); };
+  const panTo = (i0, span) => vView(i0, span);
   const rel = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   cv.addEventListener("wheel", e => {
     e.preventDefault(); const [cx, cy] = rel(e), v = cv._v; if (!v) return;
@@ -342,7 +386,7 @@ function vGestures(cv) {
     if (drag && drag.axis === "x") { vXScale(drag, e.clientX - drag.x); return; }
     if (drag && drag.yr && cv._v) { const v = cv._v, k = (drag.yr.mx - drag.yr.mn) / (v.bot - v.top), dy = e.clientY - drag.y; V.yr = { mn: drag.yr.mn + dy * k, mx: drag.yr.mx + dy * k }; }
     if (e.pointerType === "mouse" && !drag && cv._v) { const z = zone(cx, cy); cv.style.cursor = z === "y" ? "ns-resize" : z === "x" ? "ew-resize" : lineHit(mineList(), cv._v.Y, cy, 12) ? "ns-resize" : "crosshair"; }
-    if (drag && cv._v) { const d = Math.round((e.clientX - drag.x) / cv._v.cw); const span = V.i1 - V.i0; V.i0 = Math.max(0, Math.min(V.K.length - 1 - span, drag.i0 - d)); V.i1 = V.i0 + span; }
+    if (drag && cv._v) { const d = Math.round((e.clientX - drag.x) / cv._v.cw); panTo(drag.i0 - d, V.i1 - V.i0); }
     if (e.pointerType === "mouse") { V.hover = idx(cx); cv._hy = cy; }
     vDraw();
   });
@@ -372,15 +416,14 @@ function vGestures(cv) {
     if (drag && drag.axis === "x" && e.touches.length === 1) { vXScale(drag, e.touches[0].clientX - drag.x); return; }
     if (pinch && e.touches.length === 2 && cv._v) {
       const [a, b] = e.touches, d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-      const span0 = pinch.i1 - pinch.i0, ns = Math.max(8, Math.min(V.K.length - 1, Math.round(span0 * pinch.d / d)));
+      const span0 = pinch.i1 - pinch.i0, ns = Math.max(8, Math.min(V.K.length + 40, Math.round(span0 * pinch.d / d)));
       const anchor = pinch.i0 + span0 * pinch.f;               // the candle under your fingers stays put
-      let i0 = Math.round(anchor - ns * pinch.f); i0 = Math.max(0, Math.min(V.K.length - 1 - ns, i0));
-      V.i0 = i0; V.i1 = i0 + ns; vDraw();
+      panTo(anchor - ns * pinch.f, ns); vDraw();
     } else if (drag && e.touches.length === 1 && cv._v) {
       const t = e.touches[0], dx = t.clientX - drag.x, dy = t.clientY - drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
       const span = V.i1 - V.i0, d = Math.round(dx / cv._v.cw);
-      V.i0 = Math.max(0, Math.min(V.K.length - 1 - span, drag.i0 - d)); V.i1 = V.i0 + span;
+      panTo(drag.i0 - d, span);
       if (drag.yr) { const v = cv._v, k = (drag.yr.mx - drag.yr.mn) / (v.bot - v.top); V.yr = { mn: drag.yr.mn + dy * k, mx: drag.yr.mx + dy * k }; }
       V.hover = -1; vDraw();
     }
@@ -397,14 +440,15 @@ function vGestures(cv) {
 
 /* drag the time axis: left = more candles (zoom out), right = fewer (zoom in), anchored at the right edge */
 function vXScale(drag, dx) {
-  const span0 = drag.i1 - drag.i0, ns = Math.max(8, Math.min(V.K.length - 1, Math.round(span0 * Math.exp(-dx * 0.006))));
-  V.i1 = drag.i1; V.i0 = Math.max(0, V.i1 - ns); vDraw();
+  const span0 = drag.i1 - drag.i0, ns = Math.max(8, Math.min(V.K.length + 40, Math.round(span0 * Math.exp(-dx * 0.006))));
+  vView(drag.i1 - ns, ns); vDraw();
 }
 /* ---------- drawing tools: trend line (2 taps) · horizontal level (1 tap) · erase (tap a line) ---------- */
 function vTool(t) {
   V.tool = V.tool === t ? null : t; V.dpend = null;
   document.querySelectorAll("#cvdraw button[data-t]").forEach(b => b.classList.toggle("on", b.dataset.t === V.tool));
-  vMsg(V.tool === "trend" ? "Tap the first point of the trend line" : V.tool === "hline" ? "Tap a price to place a level" : V.tool === "erase" ? "Tap a line to erase it" : "");
+  if (t !== "ruler") V.ruler = null;
+  vMsg(V_HINT[V.tool] ? V_HINT[V.tool][0] : "");
   if (V.tool) setTimeout(() => vMsg(""), 1800);
   vDraw();
 }
@@ -413,18 +457,46 @@ async function vLoadDraw(coin) {
 }
 function vSaveDraw() { saveDraw(V.coin, V.draw || []); }
 function vClearDraw() { if ((V.draw || []).length && confirm(`Delete all drawings on ${V.coin}?`)) { V.draw = []; vSaveDraw(); vDraw(); } }
+const V_HINT = {
+  trend: ["Tap the first point of the trend line", "Now tap the second point"], hline: ["Tap a price to place a level"],
+  rect: ["Tap one corner of the zone", "Now tap the opposite corner"], fib: ["Tap the START of the move (swing low / high)", "Now tap the END of the move"],
+  long: ["Tap your entry", "Now tap your stop (below) — the target is drawn at 2R"], short: ["Tap your entry", "Now tap your stop (above) — the target is drawn at 2R"],
+  ruler: ["Tap the first point to measure", "Now tap the second point"], text: ["Tap where the note goes"], erase: ["Tap a drawing to erase it"] };
+function vRulerDraw(x, X, Y, tsAt) {
+  const r = V.ruler; if (!r || r.length < 2) return;
+  const sec = V_TFSEC[V.tf], ia = tsIndex(V.K, r[0][0], sec), ib = tsIndex(V.K, r[1][0], sec);
+  const ax = X(ia), ay = Y(r[0][1]), bx = X(ib), by = Y(r[1][1]), up = r[1][1] >= r[0][1], col = up ? "#2962ff" : "#f23645";
+  x.fillStyle = col + "1f"; x.fillRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
+  x.strokeStyle = col; x.lineWidth = 1; x.beginPath(); x.moveTo(ax, ay); x.lineTo(bx, by); x.stroke();
+  const d = r[1][1] - r[0][1], pct = d / r[0][1] * 100, bars = Math.round(ib - ia), mins = Math.abs(r[1][0] - r[0][0]) / 60;
+  const dur = mins >= 2880 ? (mins / 1440).toFixed(1) + "d" : mins >= 120 ? (mins / 60).toFixed(1) + "h" : Math.round(mins) + "m";
+  const lab = `${d >= 0 ? "+" : ""}${fmt(d)} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%) · ${bars} bars · ${dur}`;
+  x.font = "bold 11px -apple-system,sans-serif"; const tw = x.measureText(lab).width + 12, lx = (ax + bx) / 2 - tw / 2, ly = (up ? Math.min(ay, by) - 14 : Math.max(ay, by) + 14);
+  x.fillStyle = col; x.fillRect(lx, ly - 10, tw, 20); x.fillStyle = "#fff"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(lab, lx + tw / 2, ly);
+}
 function vToolAt(cx, cy) {
   const v = document.getElementById("cvc")._v; if (!v || cx > v.w - v.AXW || cy > v.bot) return;
-  const i = Math.max(0, Math.min(V.K.length - 1, Math.floor(cx / v.cw) + v.S0)), pt = [V.K[i][0], +v.P(cy).toPrecision(8)];
+  const L = V.K.length - 1, i = Math.max(0, Math.floor(cx / v.cw) + v.S0), sec = V_TFSEC[V.tf];
+  const pt = [i <= L ? V.K[i][0] : V.K[L][0] + (i - L) * sec, +v.P(cy).toPrecision(8)];
   V.draw = V.draw || [];
+  const two = (t, extra) => {
+    if (!V.dpend) { V.dpend = pt; vMsg(V_HINT[t][1]); setTimeout(() => vMsg(""), 1800); return; }
+    V.draw.push(Object.assign({ t, p: [V.dpend, pt], c: t === "rect" ? "#ff9800" : "#2962ff" }, extra || {})); V.dpend = null; vSaveDraw();
+  };
   if (V.tool === "hline") { V.draw.push({ t: "hline", p: [pt], c: "#2962ff" }); vSaveDraw(); }
-  else if (V.tool === "trend") {
-    if (!V.dpend) { V.dpend = pt; vMsg("Now tap the second point"); setTimeout(() => vMsg(""), 1500); }
-    else { V.draw.push({ t: "trend", p: [V.dpend, pt], c: "#2962ff" }); V.dpend = null; vSaveDraw(); }
+  else if (V.tool === "trend" || V.tool === "rect" || V.tool === "fib") two(V.tool);
+  else if (V.tool === "long" || V.tool === "short") {
+    if (V.dpend) { const side = V.tool === "long" ? 1 : -1; if (side * (V.dpend[1] - pt[1]) <= 0) { vMsg(side > 0 ? "The stop of a long goes BELOW the entry" : "The stop of a short goes ABOVE the entry"); setTimeout(() => vMsg(""), 1800); return; } }
+    two(V.tool, { rr: 2 });
+  } else if (V.tool === "ruler") {
+    if (!V.ruler || V.ruler.length === 2) { V.ruler = [pt]; vMsg(V_HINT.ruler[1]); setTimeout(() => vMsg(""), 1500); }
+    else V.ruler.push(pt);
+  } else if (V.tool === "text") {
+    const s = prompt("Note:"); if (s && s.trim()) { V.draw.push({ t: "text", p: [pt], s: s.trim().slice(0, 80), c: "#131722" }); vSaveDraw(); }
   } else if (V.tool === "erase") {
     const k = shapeHit(V.draw, ts => tsIndex(V.K, ts, V_TFSEC[V.tf]), v.X, v.Y, cx, cy, 12);
     if (k >= 0) { V.draw.splice(k, 1); vSaveDraw(); }
   }
   vDraw();
 }
-Object.assign(window, { vTool, vClearDraw, vLoadDraw, vAuto, vFit, vZoom, vLoad, vDraw, openChart, closeChart, vSetTf, vRange, vYear, vDate, vNow, vTrade });
+Object.assign(window, { vToNow, vTool, vClearDraw, vLoadDraw, vAuto, vFit, vZoom, vLoad, vDraw, openChart, closeChart, vSetTf, vRange, vYear, vDate, vNow, vTrade });

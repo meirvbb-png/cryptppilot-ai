@@ -215,35 +215,80 @@ function tsIndex(K, ts, sec) {
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (K[m][0] <= ts) lo = m; else hi = m; }
   return lo + (ts - K[lo][0]) / ((K[hi][0] - K[lo][0]) || sec);
 }
+const FIB = [[0, "#787b86"], [0.236, "#f23645"], [0.382, "#ff9800"], [0.5, "#4caf50"], [0.618, "#089981"], [0.786, "#2962ff"], [1, "#787b86"]];
+/* the long / short position tool: p = [entry, stop]; target = 2R by default (it.rr) */
+function posBox(it) {
+  const e = it.p[0][1], s = it.p[1][1], side = it.t === "long" ? 1 : -1, rr = it.rr || 2;
+  const risk = Math.abs(e - s) || e * 0.005, sl = e - side * risk, tp = e + side * risk * rr;
+  return { e, sl, tp, side, rr, risk };
+}
 function drawShapes(x, items, idxOf, X, Y, x0, x1, pend) {
   x.lineWidth = 1.5;
+  const txt = (t, px, py, col, bg, al) => {
+    x.font = "bold 10px -apple-system,sans-serif"; x.textBaseline = "middle"; const tw = x.measureText(t).width + 8;
+    const lx = al === "right" ? px - tw : px;
+    if (bg) { x.fillStyle = bg; x.fillRect(lx, py - 8, tw, 16); }
+    x.fillStyle = col; x.textAlign = "left"; x.fillText(t, lx + 4, py);
+  };
   items.forEach(it => {
-    x.strokeStyle = it.c || "#2962ff"; x.fillStyle = it.c || "#2962ff";
+    const c = it.c || "#2962ff"; x.strokeStyle = c; x.fillStyle = c; x.setLineDash([]);
+    const P = k => [X(idxOf(it.p[k][0])), Y(it.p[k][1])];
     if (it.t === "hline") {
-      const yy = Y(it.p[0][1]); x.setLineDash([]); x.beginPath(); x.moveTo(x0, yy); x.lineTo(x1, yy); x.stroke();
+      const yy = Y(it.p[0][1]); x.beginPath(); x.moveTo(x0, yy); x.lineTo(x1, yy); x.stroke();
       x.font = "bold 10px -apple-system,sans-serif"; x.textAlign = "left"; x.fillText(fmt(it.p[0][1]), x0 + 4, yy - 4);
+    } else if (it.t === "text") {
+      const [px, py] = P(0); x.beginPath(); x.arc(px, py, 3, 0, 7); x.fill(); txt(it.s || "", px + 6, py, "#fff", c);
+    } else if (it.t === "rect" && it.p.length === 2) {
+      const [ax, ay] = P(0), [bx, by] = P(1);
+      x.fillStyle = (it.c || "#2962ff") + "22"; x.fillRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
+      x.strokeRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
+    } else if (it.t === "fib" && it.p.length === 2) {
+      const [ax] = P(0), [bx] = P(1), a = it.p[0][1], b = it.p[1][1], left = Math.min(ax, bx);
+      x.lineWidth = 1;
+      FIB.forEach(([f, col], k) => {
+        const p = b + (a - b) * f, yy = Y(p);                       // 0 at the second point (the end of the move), 1 at the start
+        if (k < FIB.length - 1) { const p2 = b + (a - b) * FIB[k + 1][0]; x.fillStyle = col + "14"; x.fillRect(left, Math.min(yy, Y(p2)), x1 - left, Math.abs(Y(p2) - yy)); }
+        x.strokeStyle = col; x.beginPath(); x.moveTo(left, yy); x.lineTo(x1, yy); x.stroke();
+        txt(`${f} (${fmt(p)})`, left + 2, yy - 7, col);
+      });
+      x.strokeStyle = "#787b86"; x.setLineDash([3, 3]); x.beginPath(); x.moveTo(ax, Y(a)); x.lineTo(bx, Y(b)); x.stroke(); x.setLineDash([]);
+    } else if ((it.t === "long" || it.t === "short") && it.p.length === 2) {
+      const b = posBox(it), ax = X(idxOf(it.p[0][0])), bx = Math.max(X(idxOf(it.p[1][0])), ax + 60), ye = Y(b.e), ys = Y(b.sl), yt = Y(b.tp);
+      x.fillStyle = "#08998126"; x.fillRect(ax, Math.min(ye, yt), bx - ax, Math.abs(yt - ye));
+      x.fillStyle = "#f2364526"; x.fillRect(ax, Math.min(ye, ys), bx - ax, Math.abs(ys - ye));
+      x.lineWidth = 1; x.strokeStyle = "#787b86"; x.beginPath(); x.moveTo(ax, ye); x.lineTo(bx, ye); x.stroke();
+      const pct = v => ((v / b.e - 1) * 100 * b.side).toFixed(2);
+      txt(`Target ${fmt(b.tp)} · ${pct(b.tp) > 0 ? "+" : ""}${pct(b.tp)}% · ${b.rr}R`, ax + 2, yt + (b.side > 0 ? 9 : -9), "#fff", "#089981");
+      txt(`Stop ${fmt(b.sl)} · ${pct(b.sl)}%`, ax + 2, ys + (b.side > 0 ? -9 : 9), "#fff", "#f23645");
+      txt(`${it.t === "long" ? "LONG" : "SHORT"} ${fmt(b.e)} · R:R ${b.rr}`, ax + 2, ye + (b.side > 0 ? -9 : 9) * -1, "#fff", "#131722");
     } else if (it.p.length === 2) {
-      const ax = X(idxOf(it.p[0][0])), ay = Y(it.p[0][1]), bx = X(idxOf(it.p[1][0])), by = Y(it.p[1][1]);
+      const [ax, ay] = P(0), [bx, by] = P(1);
       const k = bx !== ax ? (by - ay) / (bx - ax) : 0, ex = x1, ey = by + k * (ex - bx);   // extend to the right like a ray
       x.beginPath(); x.moveTo(ax, ay); x.lineTo(bx !== ax ? ex : bx, bx !== ax ? ey : by); x.stroke();
       [[ax, ay], [bx, by]].forEach(([px, py]) => { x.beginPath(); x.arc(px, py, 2.5, 0, 7); x.fill(); });
     }
   });
   if (pend) { x.fillStyle = "#2962ff"; x.beginPath(); x.arc(X(idxOf(pend[0])), Y(pend[1]), 4, 0, 7); x.fill(); }
-  x.lineWidth = 1;
+  x.lineWidth = 1; x.textBaseline = "alphabetic";
 }
 function shapeHit(items, idxOf, X, Y, cx, cy, tol) {
   let best = -1, bd = tol;
+  const inBox = (l, t, r, b) => cx >= l - tol && cx <= r + tol && cy >= t - tol && cy <= b + tol ? 0 : 1e9;
   items.forEach((it, k) => {
     let d;
+    const P = j => [X(idxOf(it.p[j][0])), Y(it.p[j][1])];
     if (it.t === "hline") d = Math.abs(Y(it.p[0][1]) - cy);
+    else if (it.t === "text") { const [px, py] = P(0); d = Math.hypot(cx - px, cy - py) < 40 ? Math.abs(cy - py) : 1e9; }
+    else if (it.t === "rect") { const [ax, ay] = P(0), [bx, by] = P(1); d = inBox(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by)); }
+    else if (it.t === "fib") { const [ax] = P(0), [bx] = P(1); d = cx < Math.min(ax, bx) - tol ? 1e9 : Math.min(...FIB.map(([f]) => Math.abs(Y(it.p[1][1] + (it.p[0][1] - it.p[1][1]) * f) - cy))); }
+    else if (it.t === "long" || it.t === "short") { const b = posBox(it), ax = X(idxOf(it.p[0][0])), bx = Math.max(X(idxOf(it.p[1][0])), ax + 60); d = inBox(ax, Math.min(Y(b.tp), Y(b.sl)), bx, Math.max(Y(b.tp), Y(b.sl))); }
     else {
-      const ax = X(idxOf(it.p[0][0])), ay = Y(it.p[0][1]), bx = X(idxOf(it.p[1][0])), by = Y(it.p[1][1]);
+      const [ax, ay] = P(0), [bx, by] = P(1);
       if (bx === ax) d = Math.abs(cx - ax);
       else { const kk = (by - ay) / (bx - ax); d = cx < Math.min(ax, bx) - tol ? 1e9 : Math.abs(ay + kk * (cx - ax) - cy) / Math.sqrt(1 + kk * kk); }
     }
-    if (d < bd) { bd = d; best = k; }
+    if (d < bd || (d === 0 && bd >= 0)) { bd = d; best = k; }
   });
   return best;
 }
-Object.assign(window, { DRAW, saveDraw, loadDrawOnce, tsIndex, drawShapes, shapeHit });
+Object.assign(window, { DRAW, saveDraw, loadDrawOnce, tsIndex, drawShapes, shapeHit, posBox, FIB });
