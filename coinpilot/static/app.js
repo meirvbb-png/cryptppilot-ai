@@ -349,7 +349,7 @@ function paintStrip() {
     <span>Fees<b class="num">${usd(t.fees || 0)}</b></span>`;
 }
 const TABS = [["mine", "My Trades"], ["pos", "Positions"], ["ord", "Orders"], ["hist", "Order History"], ["day", "Summary"], ["perf", "Performance"], ["jr", "Trading Journal"], ["bal", "Balance History"], ["sig", "🔭 Signals"], ["ana", "Analysts"], ["rp", "Replay"], ["pr", "Practice"], ["log", "Activity"]];
-const SCREENS = { trade: ["📈", "Trade", []], trades: ["💼", "Trades", ["mine", "pos", "ord", "hist", "pr"]], account: ["💰", "Account", ["day", "perf", "jr", "bal"]], agents: ["🤖", "Agents", ["sig", "ana", "rp", "log"]] };
+const SCREENS = { trade: ["📈", "Trade", []], trades: ["💼", "Trades", ["mine", "pos", "ord", "hist", "pr"]], account: ["💰", "Account", ["day", "perf", "jr", "bal"]], agents: ["🤖", "Agents", ["ana", "rp", "log"]], scan: ["🔭", "Scanner", ["sig"]] };
 function screenTabs() { const sc = SCREENS[S.screen]; return sc && sc[2].length ? TABS.filter(t => sc[2].includes(t[0])) : TABS; }
 function agPill(ag) { return `<span class="agp ${ag}" style="background:${COL[ag] || "#787b86"}">${esc(ag)}</span>`; }
 function coinIc(c) { return `<span class="ic" style="background:${COINCOL[c] || "#787b86"}">${esc(c.slice(0, 1))}</span>`; }

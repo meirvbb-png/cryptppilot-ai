@@ -581,3 +581,8 @@ html.dark .cvtvw{filter:invert(1) hue-rotate(180deg)}
 #cview.lw .cvzoom{left:10px;bottom:62px;z-index:3}
 #cview.lw .cvleg{left:8px;top:6px;z-index:3}
 @media (max-width:700px){#cview.lw .cvzoom{bottom:58px}}
+/* v15: the Scanner gets its own screen (signals only), the Agents screen keeps the room */
+body[data-screen=scan] .tvbody,body[data-screen=scan] .strip,body[data-screen=scan] .gem{display:none}
+body[data-screen=scan] .bp{flex:1;height:auto;min-height:0}
+body[data-screen=scan] .main{grid-template-columns:minmax(0,1fr)}
+@media (max-width:900px){body[data-screen=scan] .tvtop{display:none}.bnav button{font-size:10px}}
