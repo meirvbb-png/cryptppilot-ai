@@ -80,3 +80,16 @@ def backup(keep=48):
     for old in sorted(d.glob("coinpilot-*.db"))[:-keep]:
         old.unlink()
     return f
+
+
+def backup_now(prefix="manual"):
+    """One-off named copy of the database (e.g. right before a reset)."""
+    import time as _t
+    d = C.DB_PATH.parent / "backups"
+    d.mkdir(exist_ok=True)
+    f = d / _t.strftime(prefix + "-%Y%m%d-%H%M%S.db")
+    with _lock:
+        dst = _open(str(f))
+        _con.backup(dst)
+        dst.close()
+    return f

@@ -579,12 +579,7 @@ def set_style(style):
 
 def reset(balance=100.0):
     try:                                                   # keep a copy of the old book before wiping it
-        import sqlite3
-        d = C.DB_PATH.parent / "backups"; d.mkdir(exist_ok=True)
-        dst = sqlite3.connect(str(d / time.strftime("before-reset-%Y%m%d-%H%M%S.db")))
-        with db._lock:
-            db._con.backup(dst)
-        dst.close()
+        db.backup_now("before-reset")
     except Exception:
         pass
     db.x("DELETE FROM positions"); db.x("DELETE FROM actions"); db.x("DELETE FROM alerts")
