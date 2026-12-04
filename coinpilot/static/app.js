@@ -4,7 +4,7 @@
 const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
 const LS = { get(k, d) { try { const v = localStorage.getItem("cp_" + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem("cp_" + k, JSON.stringify(v)); } catch (e) {} } };
-const S = { otype: LS.get("otype", "market"), trail: LS.get("trail", false), drag: null, stats: null, jr: null, ctf: LS.get("ctf", {}), cv: {}, cells: {}, amount: LS.get("amount9", 10), lev: LS.get("lev", 5), pf: LS.get("pf", 1), amode: LS.get("amode", "usd"), risk: LS.get("risk", 1),
+const S = { gpage: LS.get("gpage", 0), otype: LS.get("otype", "market"), trail: LS.get("trail", false), drag: null, stats: null, jr: null, ctf: LS.get("ctf", {}), cv: {}, cells: {}, amount: LS.get("amount9", 10), lev: LS.get("lev", 5), pf: LS.get("pf", 1), amode: LS.get("amode", "usd"), risk: LS.get("risk", 1),
   screen: LS.get("screen", window.innerWidth <= 900 ? "trade" : "all"), pin: null, snap: null, style: "day", bp: "mine", busy: {}, upHist: {}, eqHist: [], seen: 0, cur: {}, reply: null, sel: null };
 const AG = ["entry", "scalper", "hedge", "risk", "exit", "news"];
 const COL = { scanner: "#e91e63", coach: "#0ea5e9", you: "#131722", entry: "#22ab94", scalper: "#d500f9", hedge: "#7c4dff", risk: "#ff6d00", exit: "#00c853", news: "#ffd600" };
@@ -78,7 +78,7 @@ function skeleton() {
       </div>
       <div class="tvbody">
         <div class="ltools"><span>✚</span><span>╱</span><span>☰</span><span>⟋</span><span>T</span><span>⌘</span><span>☺</span><span>📏</span><span>🔍</span><span>🔒</span></div>
-        <div class="gwrap"><div class="mkt" id="mkt"></div><div class="grid" id="grid" style="position:relative"></div></div>
+        <div class="gwrap"><div class="mkt" id="mkt"></div><div class="gpg" id="gpg"></div><div class="grid" id="grid" style="position:relative"></div></div>
         <div class="rtools"><span>☰</span><span>⏰</span><span>💬</span><span>☷</span><span>◷</span></div>
       </div>
       <div class="strip" id="strip"></div>
@@ -283,7 +283,8 @@ function moveCursors(jitterOnly) {
       el.innerHTML = ARROW(COL[ag]) + `<span>${ag}</span>`; layer.appendChild(el); S.cur[ag] = el;
     }
     const [coin, price, fx] = S.tg[ag];
-    const p = cellPoint(coin, price, fx + (Math.random() - .5) * 0.08); if (!p) return;
+    const p = cellPoint(coin, price, fx + (Math.random() - .5) * 0.08);
+    if (!p) { el.style.opacity = 0; return; }                  // working on a chart in the other room
     if (!s.running) { p.y = (el._y != null ? el._y : p.y); p.x = (el._x != null ? el._x : p.x); }
     el._x = p.x; el._y = p.y;
     el.style.left = p.x + "px"; el.style.top = (p.y + (Math.random() - .5) * 10) + "px";
@@ -305,7 +306,12 @@ function bigPills(s) {
 
 function paintGrid() {
   const s = S.snap; if (!s) return;
-  const coins = chooseSix(s);
+  const six = chooseSix(s);
+  // a coin you picked elsewhere (watchlist, chart, signal) opens the room it is in
+  if (S.pin !== S._gpin) { S._gpin = S.pin; const i = six.findIndex(c => c.coin === S.pin); if (i >= 0 && S.gpage !== 2) S.gpage = i < 3 ? 0 : 1; }
+  const coins = S.gpage === 2 ? six : six.slice(S.gpage * 3, S.gpage * 3 + 3);
+  paintPager(six, s);
+  $("#grid").classList.toggle("g3", S.gpage !== 2 && coins.length === 3);
   ensureCells(coins);
   const byCoin = {}, mineBy = {};
   (s.positions || []).forEach(p => { if (!byCoin[p.coin] || p.agent === "you") byCoin[p.coin] = p; if (p.agent === "you") mineBy[p.coin] = p; });
@@ -547,10 +553,23 @@ function chooseSix(s) {
   const by = {}; s.coins.forEach(c => (by[c.coin] = c));
   const P = (s.positions || []).slice().sort((a, b) => b.ts - a.ts);
   const sig = s.coins.filter(c => c.action === "trade").sort((a, b) => (b.strength || 0) - (a.strength || 0)).map(c => c.coin);
-  const order = [S.pin, ...P.filter(p => p.agent === "you").map(p => p.coin), ...P.filter(p => p.agent !== "you").map(p => p.coin), ...sig, ...s.coins.map(c => c.coin)];
+  const order = [...P.filter(p => p.agent === "you").map(p => p.coin), ...P.filter(p => p.agent !== "you").map(p => p.coin), ...sig, ...s.coins.map(c => c.coin)];
   const out = [];
   order.forEach(c => { if (c && by[c] && !out.includes(c) && out.length < 6) out.push(c); });
+  if (S.pin && by[S.pin] && !out.includes(S.pin)) out[Math.min(5, out.length)] = S.pin;   // the coin you picked always gets a chart
   return out.map(c => by[c]);
+}
+/* the 6 agent charts are split into two rooms of 3 (bigger, calmer), or all 6 at once */
+function setGpage(pg) { S.gpage = pg; LS.set("gpage", pg); const g = $("#grid"); if (g) g.dataset.key = ""; paintGrid(); }
+function paintPager(six, s) {
+  const el = $("#gpg"); if (!el) return;
+  const P = s.positions || [], open = new Set(P.map(p => p.coin)), mine = new Set(P.filter(p => p.agent === "you").map(p => p.coin));
+  const room = pg => {
+    const cs = six.slice(pg * 3, pg * 3 + 3); if (!cs.length) return "";
+    const n = cs.filter(c => open.has(c.coin)).length;
+    return `<button class="${S.gpage === pg ? "on" : ""}" onclick="setGpage(${pg})"><b>${pg ? "② Room 2" : "① Room 1"}</b>${cs.map(c => `<span class="${mine.has(c.coin) ? "me" : open.has(c.coin) ? "in" : ""}">${esc(c.coin)}</span>`).join("")}${n ? `<i>${n} open</i>` : ""}</button>`;
+  };
+  el.innerHTML = room(0) + room(1) + (six.length > 3 ? `<button class="all ${S.gpage === 2 ? "on" : ""}" onclick="setGpage(2)">▦ All 6</button>` : "");
 }
 /* ---------- per-chart timeframe (stays in the small chart) ---------- */
 const CELL_TFS = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];

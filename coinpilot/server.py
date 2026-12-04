@@ -378,7 +378,7 @@ def health():
         guard = (C.DATA_DIR / "guard.log").read_text().strip().splitlines()[-5:]
     except Exception:
         pass
-    return JSONResponse(dict(ok=ok, checks=checks, version="v15", guard=guard), status_code=200 if ok else 503)
+    return JSONResponse(dict(ok=ok, checks=checks, version="v16", guard=guard), status_code=200 if ok else 503)
 
 
 @app.get("/api/signals")
