@@ -4,7 +4,7 @@ stalled move, Scalper/Hedge/News colour the tape. Every move is written to the a
 version of the reference video. No real broker: these are demo trades on live prices."""
 import time
 import numpy as np
-from . import agents as AG, config as C, data as X, store as db
+from . import agents as AG, config as C, data as X, store as db, news_llm as NEWS
 
 RISK_PCT = 0.03            # demo risk per trade, fraction of equity
 LEV = 5
@@ -224,6 +224,10 @@ def _agent_statuses(cards, fg):
             return dict(status=(f"מחזיק {winner['coin']} +{winner['position']['best_r']}R" if winner else "אין פוזיציות פתוחות"), live=bool(winner))
         if key == "news":
             v = (fg or {}).get("value")
+            llm = NEWS.sentiment(dict(fng=v, moves=[(c["coin"], c.get("chg24")) for c in cards]))
+            if llm and llm.get("say"):
+                arrow = "▲" if llm.get("bias", 0) > 0 else "▼" if llm.get("bias", 0) < 0 else "•"
+                return dict(status=f"{arrow} {llm['say'][:42]}", live=True)
             mood = "פחד" if v is not None and v < 45 else "חמדנות" if v is not None and v > 55 else "מאוזן"
             return dict(status=(f"פחד/חמדנות {v} · {mood}" if v is not None else "סורק חדשות"), live=v is not None)
         return dict(status="", live=False)

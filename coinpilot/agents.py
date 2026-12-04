@@ -6,6 +6,7 @@ Opinions feel like independent views, but every one is grounded in numbers — n
 import numpy as np
 import pandas as pd
 from . import data as X
+from . import news_llm as NEWS
 
 # trading styles decide which timeframes the agents read and how wide the trade is built
 STYLES = {
@@ -171,6 +172,16 @@ def agent_sentiment(fg):
                 say=say, detail=f"Fear & Greed {v} · {fg.get('label','')}")
 
 
+def agent_news_llm(llm):
+    """AI news/sentiment agent — reads the market mood via an LLM (opencodex-compatible). Off when no key."""
+    if not llm:
+        return dict(name="חדשות AI", emoji="📰", bias=0, conf=12,
+                    say="סוכן החדשות כבוי — הוסף מפתח LLM כדי להפעיל", detail="")
+    b = 1 if llm.get("bias", 0) > 0 else -1 if llm.get("bias", 0) < 0 else 0
+    return dict(name="חדשות AI", emoji="📰", bias=b, conf=min(70, int(llm.get("conf", 40))),
+                say=llm.get("say") or "קריאת סנטימנט שוק", detail=f"מודל {llm.get('src', '')}")
+
+
 def agent_positioning(symbol, ctx):
     """Crowd Positioning — Binance long/short account ratios. Fades an over-crowded retail crowd and
     sides with the smart-money (top-trader) book. Abstains cleanly where Binance is geo-blocked."""
@@ -257,7 +268,9 @@ def analyze(symbol, style=DEFAULT_STYLE):
     a_flow = agent_flow(frames, ctx); a_struct = agent_structure(frames)
     a_mr = agent_meanrev(frames); a_sent = agent_sentiment(fg)
     a_pos = agent_positioning(symbol, ctx); a_lv = agent_levels(frames)
-    core = [a_trend, a_struct, a_mom, a_flow, a_pos, a_mr, a_sent, a_lv]
+    a_news = agent_news_llm(NEWS.sentiment(dict(fng=(fg or {}).get("value"),
+             moves=[(X.norm(symbol), ctx.get("chg24"))])))
+    core = [a_trend, a_struct, a_mom, a_flow, a_pos, a_mr, a_sent, a_lv, a_news]
     a_skep = agent_skeptic(frames, ctx, core)
     agents = core + [a_skep]
     score = sum(o["bias"] * o["conf"] for o in core)
