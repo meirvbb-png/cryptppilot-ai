@@ -108,9 +108,9 @@ function ensureCells(coins) {
   const key = coins.map(c => c.coin).join(",");
   if (g.dataset.key === key) return;
   g.dataset.key = key;
-  g.innerHTML = coins.map(c => `<div class="cell" data-coin="${esc(c.coin)}" onclick="pin('${esc(c.coin)}')">
+  g.innerHTML = coins.map(c => `<div class="cell" data-coin="${esc(c.coin)}" onclick="openChart('${esc(c.coin)}')" title="Open full chart">
       <canvas></canvas><div class="pins"></div>
-      <div class="chd"><div class="t"><span class="d"></span>${esc(c.coin)} <span class="tk">· ${esc(pair(c.coin))}</span></div>
+      <div class="chd"><div class="t"><span class="d"></span>${esc(c.coin)} <span class="tk">· ${esc(pair(c.coin))}</span><span class="exp">⤢</span></div>
         <div class="ohlc num"></div>
         <div class="tb"><button class="s" onclick="event.stopPropagation();openTrade('${esc(c.coin)}','short')">SELL</button>
           <span class="pxx num"></span>
@@ -457,6 +457,7 @@ function chooseSix(s) {
 }
 function pin(coin) { S.pin = coin; paint(); }
 function showChart(coin) {
+  if (window.V && V.open) return;
   const cell = document.querySelector(`.cell[data-coin="${coin}"]`); if (!cell) return;
   cell.scrollIntoView({ behavior: "smooth", block: "center" });
   cell.classList.remove("flash"); void cell.offsetWidth; cell.classList.add("flash");
@@ -467,7 +468,7 @@ function paintMkt() {
   const shown = new Set(chooseSix(s).map(c => c.coin));
   $("#mkt").innerHTML = `<span class="mh">Agents research ${s.coins.length} coins</span>` + s.coins.map(c => {
     const t = c.action === "trade", m = mine[c.coin], a = ag[c.coin];
-    return `<button class="mc ${shown.has(c.coin) ? "on" : ""}" onclick="pin('${esc(c.coin)}')">
+    return `<button class="mc ${shown.has(c.coin) ? "on" : ""}" onclick="openChart('${esc(c.coin)}')">
       <b>${esc(c.coin)}</b><span class="num ${c.chg24 == null || c.chg24 >= 0 ? "up" : "dn"}">${c.chg24 == null ? "" : (c.chg24 >= 0 ? "+" : "") + c.chg24.toFixed(1) + "%"}</span>
       ${t ? `<i class="${c.side > 0 ? "sb" : "ss"}">${c.side > 0 ? "▲" : "▼"}</i>` : ""}${m ? `<i class="me">you</i>` : ""}${a ? `<i class="ag" style="background:${COL[a.agent] || "#787b86"}"></i>` : ""}</button>`;
   }).join("");
@@ -485,7 +486,7 @@ function mineTable(s) {
   if (!P.length && !H.length) return h + `<div class="emptyrow">You haven't traded yet. Press <b style="color:#2962ff">BUY</b> or <b style="color:#f23645">SELL</b> on any chart — your trade will appear here.</div>`;
   const td = (l, v, c) => `<td data-l="${l}" class="${c || ""}">${v}</td>`;
   h += `<table class="rt"><tr><th>Status</th><th>Symbol</th><th>Side</th><th>Invested</th><th>Size</th><th>Entry</th><th>Take Profit</th><th>Stop Loss</th><th>Last / Exit</th><th>P&amp;L</th><th></th></tr>`;
-  h += P.map(p => `<tr onclick="pin('${esc(p.coin)}');showChart('${esc(p.coin)}')">` + td("", `<b style="color:#2962ff">OPEN</b>`, "st") + td("", coinIc(p.coin) + `<b>${esc(p.symbol)}</b>`, "sy")
+  h += P.map(p => `<tr onclick="openChart('${esc(p.coin)}')">` + td("", `<b style="color:#2962ff">OPEN</b>`, "st") + td("", coinIc(p.coin) + `<b>${esc(p.symbol)}</b>`, "sy")
       + td("Side", p.side > 0 ? "Long" : "Short", "side " + (p.side > 0 ? "l" : "s")) + td("Invested", `${usd(p.margin)} ×${p.lev}`, "num")
       + td("Size", fmt(p.qty), "num") + td("Entry", fmt(p.entry), "num") + td("Take Profit", fmt(p.tp), "num up") + td("Stop Loss", fmt(p.sl) + (p.be ? " · BE" : ""), "num dn")
       + td("Last", fmt(p.last), "num") + td("P&amp;L", `${spark(S.upHist[p.id], p.upnl >= 0 ? "#089981" : "#f23645", 54, 14)} ${sgn(p.upnl)} <span class="mut">(${(p.upnl / (p.margin || 1) * 100).toFixed(1)}%)</span>`, "num pl " + (p.upnl >= 0 ? "up" : "dn"))

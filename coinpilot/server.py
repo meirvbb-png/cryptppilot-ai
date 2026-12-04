@@ -104,6 +104,18 @@ async def room_tick():
     await asyncio.to_thread(R.tick); return await asyncio.to_thread(R.snapshot, None)
 
 
+@app.get("/api/chart/{symbol}")
+async def chart(symbol: str, tf: str = "1h", end: int = 0, bars: int = 400):
+    coin = X.norm(symbol)
+    if not coin.isalnum() or len(coin) > 15:
+        raise HTTPException(400, "שם מטבע לא תקין")
+    rows, src = await asyncio.to_thread(X.chart_history, coin, tf, end, bars)
+    if not rows:
+        raise HTTPException(404, f"אין נתוני גרף ל-{coin} בטווח הזה")
+    pos = await asyncio.to_thread(db.q, "SELECT id,side,entry,sl,tp,ts,opened_by FROM positions WHERE coin=? AND status='open'", (coin,))
+    return dict(coin=coin, tf=tf, source=src, candles=rows, positions=pos)
+
+
 @app.get("/api/analyze")
 async def analyze(symbol: str, style: str = "day"):
     if not symbol or len(symbol) > 20:

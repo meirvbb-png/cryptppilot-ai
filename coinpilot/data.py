@@ -96,6 +96,57 @@ def _candles(coin, tf, limit):
     return None
 
 
+# ---- free-form chart history: any timeframe, any date (the full-screen chart viewer) ----
+CH_TF = {  # key: (seconds, MEXC contract interval, MEXC spot interval)
+    "1m": (60, "Min1", "1m"), "5m": (300, "Min5", "5m"), "15m": (900, "Min15", "15m"), "30m": (1800, "Min30", "30m"),
+    "1h": (3600, "Min60", "60m"), "4h": (14400, "Hour4", "4h"), "1D": (86400, "Day1", "1d"),
+    "1W": (604800, "Week1", "1W"), "1M": (2592000, "Month1", "1M")}
+
+
+def chart_history(symbol, tf="1h", end=0, bars=400):
+    """Candles [[ts,o,h,l,c,v],...] ending at `end` (unix sec, 0 = now). MEXC futures, then MEXC spot
+    (spot goes back further, e.g. BTC to 2017). Returns (rows, source)."""
+    coin = norm(symbol)
+    if tf not in CH_TF:
+        tf = "1h"
+    bars = max(20, min(1500, int(bars or 400)))
+    now = int(time.time())
+    end = int(end or 0)
+    live = not end or end >= now - CH_TF[tf][0]
+    end = now if live else end
+    key = f"ch:{coin}:{tf}:{bars}:{0 if live else end}"
+    return _cached(key, 30 if live else 86400, lambda: _chart_history(coin, tf, end, bars))
+
+
+def _chart_history(coin, tf, end, bars):
+    sec, civ, siv = CH_TF[tf]
+    start = end - sec * (bars + 2)
+    rows = []
+    try:
+        j = _c.get(f"https://contract.mexc.com/api/v1/contract/kline/{coin}_USDT",
+                   params=dict(interval=civ, start=start, end=end)).json()
+        d = j.get("data") or {}
+        if d.get("time"):
+            rows = [[int(d["time"][i]), float(d["open"][i]), float(d["high"][i]), float(d["low"][i]),
+                     float(d["close"][i]), float(d["vol"][i])] for i in range(len(d["time"]))]
+    except Exception:
+        rows = []
+    src = "MEXC futures"
+    # futures listing is younger than spot: if the window starts before what futures have, try spot
+    if len(rows) < bars * 0.6:
+        try:
+            r = _c.get("https://api.mexc.com/api/v3/klines",
+                       params=dict(symbol=coin + "USDT", interval=siv, startTime=start * 1000,
+                                   endTime=end * 1000, limit=1000)).json()
+            if isinstance(r, list) and len(r) > len(rows):
+                rows = [[int(k[0] / 1000), float(k[1]), float(k[2]), float(k[3]), float(k[4]), float(k[5])] for k in r]
+                src = "MEXC spot"
+        except Exception:
+            pass
+    rows = [k for k in rows if k[0] <= end][-bars:]
+    return rows, src
+
+
 def minute_bars(symbol, since_ms):
     """1-minute candles since a timestamp, for tracking demo trades (MEXC then Bybit)."""
     coin = norm(symbol)
