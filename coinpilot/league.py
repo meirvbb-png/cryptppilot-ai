@@ -6,12 +6,13 @@ The team book (1) keeps trading as before; these books run next to it with the s
   7 · scalper  scalp style, only with strong momentum in the same direction and the daily trend
   8 · hedge    swing style, only trades that go against the team book's net direction (diversifies it)
   9 · alpha    the TradingView AlphaTrend strategy on 1h bars, with the daily-trend filter (see alpha.py)
+ 10 · rider    20-day breakout on daily candles with the daily trend, stop pulled along the 10-day channel (rider.py)
 """
 import time
-from . import agents as AG, alpha as AL, data as X, room as R, store as db
+from . import agents as AG, alpha as AL, data as X, rider as RD, room as R, store as db
 
 BOOKS = {6: ("entry", "day", "🎯 entry"), 7: ("scalper", "scalp", "⚡ scalper"), 8: ("hedge", "swing", "🛡️ hedge"),
-         9: ("alpha", "day", "📐 AlphaTrend")}
+         9: ("alpha", "day", "📐 AlphaTrend"), 10: ("rider", "swing", "📅 רוכב יומי")}
 STYLE = {a: st for a, st, _ in BOOKS.values()}
 # Entry rules, shared with the weekly backtest (backtest.py) so what is tested is what trades.
 # min_str: panel strength 0..1 · min_agree: analysts on the same side · trend_tf: higher-timeframe trend must agree
@@ -24,8 +25,11 @@ RULES = {
     "hedge": dict(flat_str=55, say="מסחר ארוך · רק נגד הכיוון של תיק הצוות (ביטוח)"),
     # community strategy (TradingView AlphaTrend), own signal on 1h + the daily filter; settings from the fair optimizer
     "alpha": dict(say="אסטרטגיית AlphaTrend מ-TradingView · נר שעה · רק עם המגמה היומית"),
+    # v21 candidate test (730 days, full costs): the only one of four new agents that passed — +24.7R, P(profit) 89%
+    "rider": dict(say="פריצה של 20 יום בנר יומי · רק עם המגמה היומית · הסטופ נגרר לפי ערוץ 10 הימים"),
 }
 _alpha_bar = {}
+_rider_bar = {}
 
 
 def init():
@@ -39,6 +43,15 @@ def init():
         # You can switch them back on from the League / book menu.
         db.x("UPDATE portfolios SET agents=0 WHERE id IN (2, 7)")
         db.put("mig_v20", True)
+    if not db.get("mig_v21"):
+        # v21 ablation (360 days, 10 coins, full costs): adding Fear&Greed sentiment (real history) or the order-flow
+        # analyst's volume part to the vote lowers the result (+44R -> +41R / +13R). Switch them off once; you can
+        # switch them back on from the analysts screen. The five technical analysts all stay — none of them hurts.
+        off = list(R.analysts_off())
+        for n in ("סנטימנט", "זרימת פקודות"):
+            if n not in off:
+                off.append(n)
+        db.put("analysts_off", off); db.put("mig_v21", True)
 
 
 # Gate for the team book and the style books (room._agents_trade): the deep test showed the old team rules lose
@@ -74,6 +87,17 @@ def _wants(agent, v, net):
     return _trend_ok(v, rule.get("trend_tf"))
 
 
+def _rider_trail():
+    """The daily rider's exit: pull its stop to the 10-day opposite channel (only ever tightens)."""
+    for p in db.q("SELECT * FROM positions WHERE status='open' AND pf=10 AND COALESCE(opened_by,'')!='you'"):
+        try:
+            ch = RD.channel(p["coin"], p["side"])
+        except Exception:
+            continue
+        if ch and (p["side"] > 0 and ch > p["sl"] or p["side"] < 0 and ch < p["sl"]):
+            db.x("UPDATE positions SET sl=? WHERE id=?", (ch, p["id"]))
+
+
 TECH = ("רוכב המגמה", "מבנה שוק SMC", "מומנטום", "חזרה לממוצע", "רמות מחיר")
 
 
@@ -98,12 +122,22 @@ def trade(now=None):
     """One turn for every agent book whose agents are on (verdicts are cached, so this is cheap)."""
     now = now or time.time()
     net = _team_net()
+    _rider_trail()
     for pf, (agent, style, _) in BOOKS.items():
         row = R.pf_row(pf)
         if row["id"] != pf or not row["agents"]:
             continue
         for coin in R.watchlist():
             if db.q("SELECT 1 FROM positions WHERE coin=? AND status IN ('open','pending') AND COALESCE(opened_by,'')!='you' AND pf=?", (coin, pf)):
+                continue
+            if agent == "rider":
+                try:
+                    v = RD.verdict(coin)
+                except Exception:
+                    continue
+                if v.get("action") == "trade" and _rider_bar.get(coin) != v["bar"]:
+                    _rider_bar[coin] = v["bar"]                  # one entry per daily breakout
+                    R.open_position(coin, v, agent, now, pf)
                 continue
             if agent == "alpha":
                 try:

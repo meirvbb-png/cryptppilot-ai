@@ -1,5 +1,5 @@
 /* CoinPilot v18 — 🧪 Backtest screen: the league agents replayed on the last 90 days, refreshed weekly by the server. */
-const BT_NAME = { entry: ["🎯", "סוכן הכניסות"], scalper: ["⚡", "הסקאלפר"], hedge: ["🛡️", "סוכן הגידור"], alpha: ["📐", "AlphaTrend"] };
+const BT_NAME = { entry: ["🎯", "סוכן הכניסות"], scalper: ["⚡", "הסקאלפר"], hedge: ["🛡️", "סוכן הגידור"], alpha: ["📐", "AlphaTrend"], rider: ["📅", "רוכב יומי"] };
 
 async function loadBt() {
   if (S.btBusy) return; S.btBusy = true;
@@ -83,7 +83,7 @@ function optView(b) {
 
 /* ---------- v20: the deep test (one year, full costs, monkey + luck tests) — the reasons behind the v20 changes ---------- */
 function deepView() {
-  if (S.deep === undefined) { S.deep = null; fetch("/static/deep.json?v=20").then(r => r.json()).then(d => { S.deep = d; if (S.bp === "bt") paintBottom(); }).catch(() => {}); }
+  if (S.deep === undefined) { S.deep = null; fetch("/static/deep.json?v=21").then(r => r.json()).then(d => { S.deep = d; if (S.bp === "bt") paintBottom(); }).catch(() => {}); }
   const D = S.deep; if (!D) return "";
   const V = { keep: ["✅", "נשאר"], fixed: ["🔧", "תוקן: מעכשיו עם הכללים של סוכן הכניסות"], off: ["⛔", "הושבת"] };
   const sg = x => (x >= 0 ? "+" : "") + x;
@@ -96,5 +96,30 @@ function deepView() {
       <th title="מבחן המזל: באיזה אחוז מ-5,000 ערבובים התוצאה רווחית">סיכוי לרווח</th><th title="כמה אחוז מ-300 קופים (כניסה אקראית, כיוון אקראי) הוא ניצח">מנצח קוף</th>
       <th title="קוף חכם: כניסה אקראית אבל תמיד עם המגמה היומית">מנצח קוף חכם</th><th title="הירידה הגרועה ב-95% מהמקרים">ירידה גרועה</th><th>החלטה</th></tr>${rows}</table></div>
     <div class="btnote"><b>קוף</b> = כניסות אקראיות עם אותן יציאות בדיוק. <b>קוף חכם</b> = כניסה אקראית אבל תמיד עם המגמה היומית: מי שמנצח אותו מוסיף משהו מעבר למסנן.
-      <b>מבחן מתגלגל ל-AlphaTrend</b> (לומד 180 ימים, סוחר 90, ממשיך הלאה): ${sg(D.wf.net)} על ${D.wf.days} ימים שלא ראה, ${D.wf.n} עסקאות, סיכוי לרווח ${D.wf.p}%.</div></div>`;
+      <b>מבחן מתגלגל ל-AlphaTrend</b> (לומד 180 ימים, סוחר 90, ממשיך הלאה): ${sg(D.wf.net)} על ${D.wf.days} ימים שלא ראה, ${D.wf.n} עסקאות, סיכוי לרווח ${D.wf.p}%.</div></div>` + deep21(D, sg);
+}
+
+/* ---------- v21: analysts ablation · four candidate agents · money management ---------- */
+function deep21(D, sg) {
+  const ok = v => v ? "✅" : "❌";
+  let h = "";
+  if (D.ablate) h += `<div class="lgc optc" dir="rtl"><div class="lgh"><b>🧹 שלב 1 · מי מהאנליסטים עוזר?</b></div>
+    <div class="lgs">${esc(D.ablate.say)}</div>
+    <div class="optw"><table class="optg dv"><tr><th>ניסוי</th><th>עסקאות</th><th>נטו</th><th>שינוי מול הבסיס</th><th>החלטה</th></tr>${D.ablate.rows.map(r =>
+      `<tr class="dv-${r.keep ? "keep" : "off"}"><td>${esc(r.name)}</td><td>${r.n}</td><td class="num ${r.net >= 0 ? "up" : "dn"}"><b>${sg(r.net)}</b></td>
+        <td class="num ${r.diff >= 0 ? "up" : "dn"}">${r.diff === null ? "—" : sg(r.diff)}</td><td>${esc(r.verdict)}</td></tr>`).join("")}</table></div>
+    <div class="btnote">${esc(D.ablate.note)}</div></div>`;
+  if (D.cands) h += `<div class="lgc optc" dir="rtl"><div class="lgh"><b>🆕 שלב 2 · ארבעה סוכנים חדשים במבחן (${D.cands.days} ימים)</b></div>
+    <div class="lgs">הגדרות מהספר, בלי כיוונון. עובר רק מי שמרוויח אחרי עלויות, עם סיכוי לרווח גבוה, ומנצח את שני הקופים.</div>
+    <div class="optw"><table class="optg dv"><tr><th>סוכן</th><th>עסקאות</th><th>נטו</th><th>עלויות</th><th>שנה 1</th><th>שנה 2</th><th>סיכוי לרווח</th><th>מנצח קוף</th><th>מנצח קוף חכם</th><th>תוצאה</th></tr>${D.cands.rows.map(r =>
+      `<tr class="dv-${r.pass ? "keep" : "off"}"><td>${esc(r.name)}</td><td>${r.n}</td><td class="num ${r.net >= 0 ? "up" : "dn"}"><b>${sg(r.net)}</b></td><td class="num">−${r.fees}</td>
+        <td class="num ${r.y1 >= 0 ? "up" : "dn"}">${sg(r.y1)}</td><td class="num ${r.y2 >= 0 ? "up" : "dn"}">${sg(r.y2)}</td><td>${r.p}%</td><td>${r.mk}%</td><td>${r.mkt}%</td>
+        <td>${ok(r.pass)} ${esc(r.verdict)}</td></tr>`).join("")}</table></div>
+    <div class="btnote">${esc(D.cands.note)}</div></div>`;
+  if (D.money) h += `<div class="lgc optc" dir="rtl"><div class="lgh"><b>💼 שלב 3 · ניהול כסף</b></div>
+    <div class="optw"><table class="optg dv"><tr><th>רעיון</th><th>בלי</th><th>עם</th><th>ירידה בלי</th><th>ירידה עם</th><th>החלטה</th></tr>${D.money.rows.map(r =>
+      `<tr class="dv-${r.pass ? "keep" : "off"}"><td>${esc(r.name)}</td><td class="num">${sg(r.off)}</td><td class="num ${r.on >= r.off ? "up" : "dn"}"><b>${sg(r.on)}</b></td>
+        <td>${r.dd_off}</td><td>${r.dd_on}</td><td>${ok(r.pass)} ${esc(r.verdict)}</td></tr>`).join("")}</table></div>
+    <div class="btnote">${esc(D.money.note)}</div></div>`;
+  return h;
 }

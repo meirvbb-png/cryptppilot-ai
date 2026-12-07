@@ -11,9 +11,9 @@ Runs in one background thread, about once a week (and once after a fresh start),
 """
 import threading, time
 import numpy as np, pandas as pd
-from . import agents as AG, alpha as AL, data as X, store as db, league as LG, optimizer as OPT
+from . import agents as AG, alpha as AL, data as X, rider as RD, store as db, league as LG, optimizer as OPT
 
-DAYS, SCALP_DAYS = 90, 45
+DAYS, SCALP_DAYS, RIDER_DAYS = 90, 45, 365     # the daily rider trades rarely, so it gets a year
 EVERY = 7 * 86400
 FEE = 0.00055 + 0.0002            # taker fee + slippage per side, same as the live room
 WARM = 300
@@ -82,9 +82,48 @@ def run_alpha(coin, end):
     return dict(rs=[round(x, 3) for x in rs], hold=round((cl[-1] / cl[i0] - 1) * 100, 1), days=DAYS)
 
 
+def run_rider(coin, end):
+    """Daily rider on daily bars, exactly like the room runs it: stop 2×ATR, pulled along the 10-day channel,
+    break-even at +1R, 60-day expiry. Same-day stop/BE ambiguity is resolved against us (stop first)."""
+    t0 = end - RIDER_DAYS * 86400
+    d1 = _hist(coin, "1d", t0 - WARM * 86400, end)
+    d1 = d1[d1.ts < end - 86400]                                  # closed days only
+    hi, lo, cl = d1.high.values, d1.low.values, d1.close.values
+    hh = d1.high.rolling(RD.N_IN).max().shift().values; ll = d1.low.rolling(RD.N_IN).min().shift().values
+    chl = d1.low.rolling(RD.N_OUT).min().shift().values; chh = d1.high.rolling(RD.N_OUT).max().shift().values
+    trend = np.sign(cl - d1.close.ewm(span=50, adjust=False).mean().values)
+    a = AL.rma(AL.true_range(d1), 14).values
+    i0 = int(np.searchsorted(d1.ts.values, t0)); rs, pos = [], None
+    for i in range(i0, len(cl)):
+        if pos:
+            d = pos["d"]; ch = chl[i] if d > 0 else chh[i]
+            if not np.isnan(ch) and (d > 0 and ch > pos["sl"] or d < 0 and ch < pos["sl"]):
+                pos["sl"] = ch
+            ex = None
+            if (d > 0 and lo[i] <= pos["sl"]) or (d < 0 and hi[i] >= pos["sl"]):
+                ex = pos["sl"] if (d > 0 and cl[i - 1] > pos["sl"]) or (d < 0 and cl[i - 1] < pos["sl"]) else cl[i]
+            elif i - pos["i"] >= RD.EXP_H // 24:
+                ex = cl[i]
+            if ex is not None:
+                rs.append(d * (ex - pos["e"]) / pos["r"] - FEE * (pos["e"] + ex) / pos["r"]); pos = None
+            elif not pos["be"] and ((hi[i] - pos["e"]) if d > 0 else (pos["e"] - lo[i])) >= pos["r"]:
+                pos["be"] = True
+                if d > 0 and pos["e"] > pos["sl"] or d < 0 and pos["e"] < pos["sl"]:
+                    pos["sl"] = pos["e"]
+            continue
+        d = 1 if cl[i] > hh[i] else (-1 if cl[i] < ll[i] else 0)
+        if not d or d != trend[i] or i >= len(cl) - 1:
+            continue
+        e = cl[i]; r = max(RD.SL_ATR * a[i], 0.004 * e)
+        pos = dict(d=d, e=e, r=r, sl=e - d * r, i=i, be=False)
+    return dict(rs=[round(x, 3) for x in rs], hold=round((cl[-1] / cl[i0] - 1) * 100, 1), days=RIDER_DAYS)
+
+
 def run_one(coin, agent, end):
     if agent == "alpha":
         return run_alpha(coin, end)
+    if agent == "rider":
+        return run_rider(coin, end)
     style = LG.STYLE[agent]; st = AG.STYLES[style]; rule = LG.RULES[agent]
     days = SCALP_DAYS if agent == "scalper" else DAYS
     t0 = end - days * 86400
