@@ -176,10 +176,19 @@ def unpin():
     _state["pin"] = None
 
 
+TFMAP = {"5m": "5m", "15m": "15m", "1h": "1h", "4h": "4h", "1d": "1D", "1w": "1W"}
+
+
+def candles(coin, tf="1h", end=0, bars=500):
+    """Plain candles for scrolling back in time (the chart asks for older bars as you drag left)."""
+    rows, src = X.chart_history(X.norm(coin), TFMAP.get(tf, "1h"), end, bars)
+    return dict(candles=[r for r in rows if not end or r[0] < end], source=src)
+
+
 def view(coin, tf="1h"):
     """What the agent draws on the chart for one coin."""
     coin = X.norm(coin)
-    rows, src = X.chart_history(coin, {"1h": "1h", "4h": "4h", "1d": "1D"}.get(tf, "1h"), 0, 400)
+    rows, src = X.chart_history(coin, TFMAP.get(tf, "1h"), 0, 500)
     if not rows:
         return dict(error="אין נתוני גרף")
     import pandas as pd
@@ -195,7 +204,7 @@ def view(coin, tf="1h"):
     if c:
         zones += [dict(price=c["break_up"], color="#2962ff", label="פריצה 20 יום ▲"), dict(price=c["break_dn"], color="#2962ff", label="שבירה 20 יום ▼"),
                   dict(price=c["levels"]["hi"], color="#9598a1", label="התנגדות"), dict(price=c["levels"]["lo"], color="#9598a1", label="תמיכה")]
-        if tf == "1d":
+        if tf in ("1d", "1w"):
             e = df.close.ewm(span=50, adjust=False).mean()
             lines.append(dict(name="EMA50 יומי (המגמה)", color="#7c4dff", pts=[[int(t), round(float(v), 8)] for t, v in zip(a[:, 0], e.values)]))
     pos = [dict(id=p["id"], side=p["side"], entry=p["entry"], sl=p["sl"], tp=p["tp"], advisor=p["opened_by"], ts=p["ts"])

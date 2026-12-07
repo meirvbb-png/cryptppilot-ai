@@ -1,4 +1,4 @@
-/* CoinPilot v24 — one agent, one chart (+ full TradingView, + signals feed). The agent picks the coin, explains what it thinks, draws it, trades it. */
+/* CoinPilot v25 — one agent, one chart (+ full TradingView, + signals feed). The agent picks the coin, explains what it thinks, draws it, trades it. */
 const S = { st: null, view: null, tf: "1h", coin: null, tab: "open", chart: null, series: {}, lines: [], plines: [], markers: null, lastView: 0, mode: "agent", sig: null, sigF: "all", tvKey: "" };
 try { S.mode = localStorage.getItem("cp-mode") || "agent"; } catch (e) {}
 const $ = id => document.getElementById(id);
@@ -10,7 +10,6 @@ const hhmm = t => new Date(t * 1000).toLocaleTimeString("he-IL", { hour: "2-digi
 const ago = t => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 60 ? `לפני ${m} ד׳` : m < 1440 ? `לפני ${Math.round(m / 60)} ש׳` : `לפני ${Math.round(m / 1440)} ימים`; };
 const ADV = { alpha: "📐 AlphaTrend", rider: "📅 רוכב יומי" };
 const KIND = { open: "🟢", close: "🏁", risk: "🛡️", skip: "↩️", agent: "🤖" };
-const TFSEC = { "1h": 3600, "4h": 14400, "1d": 86400 };
 
 async function api(path, opt) {
   const r = await fetch(path, opt);
@@ -34,55 +33,7 @@ function toggleTheme() {
 }
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
-/* ---------- chart ---------- */
-function buildChart() {
-  const el = $("chart"); el.innerHTML = "";
-  const L = LightweightCharts;
-  S.chart = L.createChart(el, {
-    autoSize: true, layout: { background: { color: css("--card") }, textColor: css("--mut"), fontSize: 12, attributionLogo: false },
-    grid: { vertLines: { color: css("--line") + "66" }, horzLines: { color: css("--line") + "66" } },
-    rightPriceScale: { borderColor: css("--line") }, timeScale: { borderColor: css("--line"), timeVisible: true, rightOffset: 4 },
-    crosshair: { mode: 0 }, localization: { locale: "he-IL" },
-  });
-  S.series.c = S.chart.addSeries(L.CandlestickSeries, { upColor: "#089981", downColor: "#f23645", borderVisible: false, wickUpColor: "#089981", wickDownColor: "#f23645" });
-  S.markers = L.createSeriesMarkers(S.series.c, []);
-  S.lines = []; S.plines = [];
-}
-
-function drawView() {
-  const v = S.view; if (!v || !S.chart) return;
-  const L = LightweightCharts, sec = TFSEC[v.tf];
-  S.series.c.setData(v.candles.map(k => ({ time: k[0], open: k[1], high: k[2], low: k[3], close: k[4] })));
-  S.lines.forEach(s => S.chart.removeSeries(s)); S.lines = [];
-  S.plines.forEach(p => S.series.c.removePriceLine(p)); S.plines = [];
-  const leg = [];
-  for (const ln of v.lines) {
-    const s = S.chart.addSeries(L.LineSeries, { color: ln.color, lineWidth: 2, lineStyle: ln.dashed ? 2 : 0, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
-    s.setData(ln.pts.map(p => ({ time: p[0], value: p[1] }))); S.lines.push(s);
-    leg.push(`<span><i class="${ln.dashed ? "dash" : ""}" style="background:${ln.color};color:${ln.color}"></i>${esc(ln.name)}</span>`);
-  }
-  const pl = (price, color, title, style = 2, w = 1) => S.plines.push(S.series.c.createPriceLine({ price, color, lineWidth: w, lineStyle: style, axisLabelVisible: true, title }));
-  for (const z of v.zones) pl(z.price, z.color, z.label, 1);
-  if (v.zones.length) leg.push(`<span><i style="background:#2962ff"></i>פריצה/שבירה של 20 יום</span><span><i style="background:#9598a1"></i>תמיכה / התנגדות</span>`);
-  for (const p of v.positions) {
-    pl(p.entry, "#2962ff", `${p.side > 0 ? "BUY" : "SELL"} · ${ADV[p.advisor] || ""}`, 0, 2);
-    pl(p.sl, "#f23645", "סטופ", 0, 2);
-    if (Math.abs(p.tp - p.entry) < Math.abs(p.entry - p.sl) * 20) pl(p.tp, "#089981", "יעד", 0, 2);
-  }
-  if (v.positions.length) leg.push(`<span><i style="background:#f23645"></i>סטופ</span><span><i style="background:#089981"></i>יעד</span>`);
-  const t0 = v.candles.length ? v.candles[0][0] : 0;
-  const tCap = v.candles.length ? v.candles[v.candles.length - 1][0] : 0;
-  const mk = v.marks.filter(m => m.t >= t0).map(m => {
-    const time = Math.min(m.t - (m.t % sec), tCap), below = m.side > 0;
-    if (m.kind === "sig") return { time, position: below ? "belowBar" : "aboveBar", color: below ? "#089981" : "#f23645", shape: below ? "arrowUp" : "arrowDown", text: m.text, size: 1.3 };
-    if (m.kind === "in") return { time, position: below ? "belowBar" : "aboveBar", color: "#2962ff", shape: "circle", text: "🤖 נכנס" };
-    return { time, position: below ? "aboveBar" : "belowBar", color: "#787b86", shape: "square", text: "יצא " + m.text };
-  }).sort((a, b) => a.time - b.time);
-  S.markers.setMarkers(mk);
-  leg.push(`<span><b style="color:#089981">▲</b> איתות קנייה</span><span><b style="color:#f23645">▼</b> איתות מכירה</span>`);
-  $("legend").innerHTML = leg.join("") || `<span>בגרף היומי: קו המגמה (EMA50) · בגרף השעתי: קו ה-AlphaTrend</span>`;
-}
-
+/* ---------- chart: see pro.js (buildChart / drawView) ---------- */
 async function loadView(force) {
   const coin = S.coin || (S.st && S.st.focus); if (!coin) return;
   if (!force && Date.now() - S.lastView < 30000 && S.view && S.view.coin === coin && S.view.tf === S.tf) return;
@@ -90,7 +41,8 @@ async function loadView(force) {
   try {
     const v = await api(`/api/view/${coin}?tf=${S.tf}`);
     const changed = !S.view || S.view.coin !== v.coin || S.view.tf !== v.tf;
-    S.view = v; drawView(); if (changed) S.chart.timeScale().fitContent();
+    S.view = v; drawView();
+    if (changed) { const n = PRO.K.length; S.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - (innerWidth < 700 ? 70 : 160)), to: n + (innerWidth < 700 ? 3 : 6) }); }
     if (S.mode === "tv") drawTV();
     paintThink();
   } catch (e) { $("legend").textContent = "אין נתוני גרף כרגע: " + e.message; }
@@ -120,8 +72,8 @@ async function drawTV() {
 function setMode(m) {
   S.mode = m; try { localStorage.setItem("cp-mode", m); } catch (e) {}
   document.querySelectorAll("#mode button").forEach(b => b.classList.toggle("on", b.dataset.m === m));
-  $("chart").hidden = m === "tv"; $("legend").hidden = m === "tv"; $("tv").hidden = m !== "tv";
-  if (m === "tv") drawTV(); else { S.chart && S.chart.timeScale().fitContent(); }
+  $("chart").hidden = m === "tv"; $("legend").hidden = m === "tv"; $("ptools").hidden = m === "tv"; $("tv").hidden = m !== "tv";
+  if (m === "tv") drawTV();
 }
 
 /* ---------- signals ---------- */

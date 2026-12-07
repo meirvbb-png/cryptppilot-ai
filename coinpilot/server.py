@@ -12,7 +12,7 @@ from . import config as C, data as X, store as db, book as B, pilot as P, backte
 log = logging.getLogger("coinpilot")
 STATIC = C.ROOT / "static"
 TICK_SECONDS = 20
-VERSION = "v24"
+VERSION = "v25"
 _BOOT = time.time()
 
 
@@ -112,6 +112,14 @@ async def state():
     return await asyncio.to_thread(P.state)
 
 
+@app.get("/api/candles/{coin}")
+async def candles(coin: str, tf: str = "1h", end: int = 0, bars: int = 500):
+    c = X.norm(coin)
+    if not c.isalnum() or len(c) > 15 or tf not in P.TFMAP:
+        raise HTTPException(400, "בקשה לא תקינה")
+    return await asyncio.to_thread(P.candles, c, tf, max(0, end), max(50, min(1000, bars)))
+
+
 @app.get("/api/signals")
 async def signals():
     from . import sig as SG
@@ -121,7 +129,7 @@ async def signals():
 @app.get("/api/view/{coin}")
 async def view(coin: str, tf: str = "1h"):
     c = X.norm(coin)
-    if not c.isalnum() or len(c) > 15 or tf not in ("1h", "4h", "1d"):
+    if not c.isalnum() or len(c) > 15 or tf not in P.TFMAP:
         raise HTTPException(400, "בקשה לא תקינה")
     v = await asyncio.to_thread(P.view, c, tf)
     if v.get("error"):
@@ -174,7 +182,7 @@ def health():
         B.account(); checks["book"] = True
     except Exception:
         checks["book"] = False
-    checks["ui"] = all((STATIC / f).exists() for f in ("index.html", "pilot.js", "pilot.css", "lwc.js"))
+    checks["ui"] = all((STATIC / f).exists() for f in ("index.html", "pilot.js", "pro.js", "pilot.css", "lwc.js"))
     ok = all(checks.values())
     guard = []
     try:

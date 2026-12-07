@@ -126,3 +126,32 @@ button:active{transform:scale(.97);transition:transform 90ms ease-out}
 .near button{min-height:34px;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:0 10px;font-size:12.5px}
 @media (max-width:520px){.mode button{font-size:12.5px}}
 .legend[hidden]{display:none}
+
+/* v25: Pro chart */
+.chart{position:relative}
+.ohlc{position:absolute;top:6px;left:8px;z-index:3;font-size:11.5px;color:var(--mut);display:flex;gap:8px;flex-wrap:wrap;pointer-events:none;
+  background:color-mix(in srgb,var(--card) 80%,transparent);padding:2px 6px;border-radius:6px;max-width:calc(100% - 80px)}
+.ohlc b{color:var(--txt);font-weight:600}.ohlc .up{color:var(--up)}.ohlc .dn{color:var(--dn)}
+.ov{position:absolute;inset:0;width:100%;height:100%;z-index:2;pointer-events:none}
+.ov.on{pointer-events:auto;cursor:crosshair;touch-action:none}
+.ptools{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.ptools .grp{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;max-width:100%}
+.ptools .grp::-webkit-scrollbar{display:none}
+.ptools button{min-height:34px;padding:0 10px;border-radius:9px;border:1px solid var(--line);background:var(--card);font-size:12.5px;white-space:nowrap;color:var(--txt)}
+.ptools button.on{background:#2962ff;border-color:#2962ff;color:#fff}
+.ptools button span{margin-inline-start:4px}
+.ptools .hint{width:100%;font-size:12.5px;color:#2962ff;font-weight:600}
+.tfs button{min-width:44px;padding:0 6px}
+.chartcard.full{position:fixed;inset:0;z-index:50;border-radius:0;margin:0;display:flex;flex-direction:column;overflow:auto;padding:10px max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom))}
+.chartcard.full .chart{flex:1;height:auto;max-height:none;min-height:320px}
+body.noscroll{overflow:hidden}
+@media (max-width:520px){.ptools .grp button span{display:none}.ptools .grp:first-child button{font-size:12px}}
+.ptools[hidden]{display:none}
+.ptools .sep{width:1px;background:var(--line);margin:4px 2px;flex:none}
+@media (max-width:700px){
+  .ptools{flex-direction:column;flex-wrap:nowrap;gap:5px}
+  .ptools .grp{flex-wrap:nowrap}
+  .ptools button{min-height:32px;padding:0 9px;font-size:12px;flex:none}
+  .chartcard.full .ctitle .why,.chartcard.full #mode{display:none}
+  .chartcard.full .chead{margin-bottom:4px}
+}
