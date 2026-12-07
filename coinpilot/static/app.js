@@ -355,8 +355,8 @@ function paintStrip() {
     <span>Win rate<b class="num">${a.win != null ? a.win + "%" : "—"}</b></span>
     <span>Fees<b class="num">${usd(t.fees || 0)}</b></span>`;
 }
-const TABS = [["mine", "My Trades"], ["pos", "Positions"], ["ord", "Orders"], ["hist", "Order History"], ["day", "Summary"], ["perf", "Performance"], ["jr", "Trading Journal"], ["bal", "Balance History"], ["sig", "🔭 Signals"], ["lg", "🏆 League"], ["ana", "Analysts"], ["rp", "Replay"], ["pr", "Practice"], ["log", "Activity"]];
-const SCREENS = { trade: ["📈", "Trade", []], trades: ["💼", "Trades", ["mine", "pos", "ord", "hist", "pr"]], account: ["💰", "Account", ["day", "perf", "jr", "bal"]], agents: ["🤖", "Agents", ["lg", "ana", "rp", "log"]], scan: ["🔭", "Scanner", ["sig"]] };
+const TABS = [["mine", "My Trades"], ["pos", "Positions"], ["ord", "Orders"], ["hist", "Order History"], ["day", "Summary"], ["perf", "Performance"], ["jr", "Trading Journal"], ["bal", "Balance History"], ["sig", "🔭 Signals"], ["lg", "🏆 League"], ["bt", "🧪 Backtest"], ["ana", "Analysts"], ["rp", "Replay"], ["pr", "Practice"], ["log", "Activity"]];
+const SCREENS = { trade: ["📈", "Trade", []], trades: ["💼", "Trades", ["mine", "pos", "ord", "hist", "pr"]], account: ["💰", "Account", ["day", "perf", "jr", "bal"]], agents: ["🤖", "Agents", ["lg", "bt", "ana", "rp", "log"]], scan: ["🔭", "Scanner", ["sig"]] };
 function screenTabs() { const sc = SCREENS[S.screen]; return sc && sc[2].length ? TABS.filter(t => sc[2].includes(t[0])) : TABS; }
 function agPill(ag) { return `<span class="agp ${ag}" style="background:${COL[ag] || "#787b86"}">${esc(ag)}</span>`; }
 function coinIc(c) { return `<span class="ic" style="background:${COINCOL[c] || "#787b86"}">${esc(c.slice(0, 1))}</span>`; }
@@ -418,6 +418,8 @@ function paintBottom() {
     h = signalsView();
   } else if (S.bp === "lg") {
     h = leagueView();
+  } else if (S.bp === "bt") {
+    h = btView();
   } else if (S.bp === "pr") {
     h = practiceView();
   } else if (S.bp === "perf") {

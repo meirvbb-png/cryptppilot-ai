@@ -652,3 +652,15 @@ body[data-screen=scan] .main{grid-template-columns:minmax(0,1fr)}
   .cvfp{width:auto;border-left:0;border-top:1px solid var(--line);max-height:42%}
   .cvfoc{padding:4px 7px}
 }
+
+/* ---------- v18: backtest screen ---------- */
+.btbar{display:flex;align-items:center;gap:8px;padding:6px 10px;font-size:12px;color:var(--mut,#787b86)}
+.btbar .sp{flex:1}
+.btrun{color:#ff9800;font-weight:600}
+.btnote{display:block;opacity:.75;font-size:11px;margin-top:3px}
+.btcs{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.btc{font-size:11px;padding:1px 6px;border-radius:9px;background:rgba(127,127,127,.12);font-variant-numeric:tabular-nums}
+.btc.up{color:#22ab94}.btc.dn{color:#f23645}
+.btsp{margin:0 8px;vertical-align:middle}
+.btsp polyline{fill:none;stroke:#2962ff;stroke-width:1.5}
+.btsp .z{stroke:rgba(127,127,127,.35);stroke-dasharray:2 2}

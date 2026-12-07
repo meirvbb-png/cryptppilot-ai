@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from .compat import guard_otel
 guard_otel()
-from . import agents as AG, config as C, data as X, review as RV, room as R, store as db, replay as RP, scanner as SC, league as LG
+from . import agents as AG, config as C, data as X, review as RV, room as R, store as db, replay as RP, scanner as SC, league as LG, backtest as BT
 
 log = logging.getLogger("coinpilot")
 STATIC = C.ROOT / "static"
@@ -34,12 +34,17 @@ async def lifespan(app):
         task.cancel()
 
 
+_BOOT = time.time()
+
+
 async def _loop():
     while True:
         try:
             await asyncio.to_thread(R.tick)
             if time.time() - SC._state["last"] >= SC.EVERY and not SC._state["running"]:
                 asyncio.create_task(asyncio.to_thread(SC.sweep))      # market-wide scan, in the background
+            if time.time() - _BOOT > 180 and BT.due():
+                BT.start()                                            # weekly league backtest, in its own thread
         except Exception as e:
             log.warning("tick: %s", e)
         await asyncio.sleep(TICK_SECONDS)
@@ -352,6 +357,16 @@ async def portfolios():
     return await asyncio.to_thread(R.portfolios_summary)
 
 
+@app.get("/api/backtest")
+def backtest_status():
+    return BT.status()
+
+
+@app.post("/api/backtest/run")
+def backtest_run():
+    return dict(ok=BT.start(), **{k: v for k, v in BT.status().items() if k in ("running", "progress")})
+
+
 @app.post("/api/portfolios/{pf}/agents")
 def pf_agents(pf: int, on: int = 1):
     R.set_pf_agents(pf, bool(on)); return dict(ok=True)
@@ -371,14 +386,14 @@ def health():
         R.account(1); R.portfolios_summary(); checks["room"] = True
     except Exception:
         checks["room"] = False
-    checks["ui"] = all((STATIC / f).exists() for f in ("index.html", "app.js", "v9.js", "v10.js", "v11.js", "v12.js", "viewer.js", "ind.js", "app.css", "lwc.js", "v14.js", "v17.js"))
+    checks["ui"] = all((STATIC / f).exists() for f in ("index.html", "app.js", "v9.js", "v10.js", "v11.js", "v12.js", "viewer.js", "ind.js", "app.css", "lwc.js", "v14.js", "v17.js", "v18.js"))
     ok = all(checks.values())
     guard = []
     try:
         guard = (C.DATA_DIR / "guard.log").read_text().strip().splitlines()[-5:]
     except Exception:
         pass
-    return JSONResponse(dict(ok=ok, checks=checks, version="v17", guard=guard), status_code=200 if ok else 503)
+    return JSONResponse(dict(ok=ok, checks=checks, version="v18", guard=guard), status_code=200 if ok else 503)
 
 
 @app.get("/api/signals")
