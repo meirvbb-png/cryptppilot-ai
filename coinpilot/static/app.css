@@ -674,3 +674,11 @@ table.optg{border-collapse:collapse;font-size:11px;font-variant-numeric:tabular-
 .optg th{font-weight:600;opacity:.75}
 .optg td.use{outline:2px solid #2962ff;outline-offset:-2px;font-weight:700}
 .optg td.dflt{border:1.5px dashed #787b86}
+/* v20 deep test card */
+table.dv td{white-space:nowrap}
+table.dv td:first-child{text-align:right}
+.dv-off td{opacity:.6}
+.dv-fixed td:last-child{color:#ff9800}
+.dv-keep td:last-child{color:#22ab94}
+table.optg td{direction:ltr;unicode-bidi:isolate}
+table.dv td:first-child,table.dv td:last-child{direction:rtl}

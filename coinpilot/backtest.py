@@ -3,7 +3,7 @@
 Replays the last DAYS days bar by bar with the app's own technical analysts (trend, structure, momentum,
 mean-reversion, levels + the skeptic) and the same entry rules the league books use live (league.RULES),
 then manages each trade like the room does: stop first, then target, then expiry; stop to break-even at +1R;
-fees 0.06% per side. Results are in R (1R = what the trade risked).
+taker fee + slippage (0.075%) per side. Results are in R (1R = what the trade risked).
 
 Order flow / positioning / sentiment / news have no history, so they sit out here — the live books use them.
 Before it, the fair optimizer (optimizer.py, vectorbt) picks the AlphaTrend agent's settings.
@@ -15,7 +15,7 @@ from . import agents as AG, alpha as AL, data as X, store as db, league as LG, o
 
 DAYS, SCALP_DAYS = 90, 45
 EVERY = 7 * 86400
-FEE = 0.0006
+FEE = 0.00055 + 0.0002            # taker fee + slippage per side, same as the live room
 WARM = 300
 TF_MAP = {"5min": "5m", "15min": "15m", "1h": "1h", "4h": "4h", "1d": "1D"}
 SEC = {"5min": 300, "15min": 900, "1h": 3600, "4h": 14400, "1d": 86400}

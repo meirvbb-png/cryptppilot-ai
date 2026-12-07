@@ -433,13 +433,15 @@ def tick(style=None, now=None):
 
 
 def _agents_trade(pf, style, now):
+    from . import league                              # v20: same entry rules as the 🎯 entry book (deep-test winner)
     for coin in watchlist():
         v = _verdict(coin, style)
         if v.get("error") or v.get("action") != "trade":
             continue
         has = db.q("SELECT id FROM positions WHERE coin=? AND status='open' AND COALESCE(opened_by,'')!='you' AND pf=?", (coin, pf))
         if not has:
-            open_position(coin, v, "entry", now, pf)
+            if league.team_ok(v):
+                open_position(coin, v, "entry", now, pf)
         elif pf != 1:
             continue
         else:

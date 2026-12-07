@@ -18,8 +18,9 @@ STYLE = {a: st for a, st, _ in BOOKS.values()}
 RULES = {
     # backtest 2×90d, 10 coins: no filters −22R / −21R → daily trend + 4 of 5 + strength 0.3: +48R / +22R
     "entry": dict(min_str=0.3, min_agree=4, trend_tf="1d", say="מסחר יומי · רק עם המגמה היומית · 4 מתוך 5 אנליסטים טכניים מסכימים"),
-    # scalper 2×45d: −7R / +41R → with the daily trend: +45R / +62R (a 4h trend filter made it worse)
-    "scalper": dict(min_mom=70, trend_tf="1d", say="עסקאות קצרות · מומנטום חזק באותו כיוון · רק עם המגמה היומית"),
+    # scalper 2×45d looked good (+45R/+62R), but the deep test (360 days, full costs) says no: −125R, P(profit) 2%.
+    # On 5m bars the fees eat the edge (240R of fees on 2,275 trades). Retired: its book is paused, still backtested weekly.
+    "scalper": dict(min_mom=70, trend_tf="1d", retired=True, say="מושבת · הפסיד בבדיקה העמוקה (שנה, עלויות מלאות) — העמלות אוכלות את הרווח בנרות של 5 דקות"),
     "hedge": dict(flat_str=55, say="מסחר ארוך · רק נגד הכיוון של תיק הצוות (ביטוח)"),
     # community strategy (TradingView AlphaTrend), own signal on 1h + the daily filter; settings from the fair optimizer
     "alpha": dict(say="אסטרטגיית AlphaTrend מ-TradingView · נר שעה · רק עם המגמה היומית"),
@@ -33,6 +34,23 @@ def init():
         if not db.q("SELECT 1 FROM portfolios WHERE id=?", (pf,)):
             db.x("INSERT INTO portfolios(id,name,style,start,agents,created) VALUES(?,?,?,?,1,?)",
                  (pf, name, style, start, time.time()))
+    if not db.get("mig_v20"):
+        # deep test (v20): the scalper book and the scalp-style strategy book lose after costs -> pause them once.
+        # You can switch them back on from the League / book menu.
+        db.x("UPDATE portfolios SET agents=0 WHERE id IN (2, 7)")
+        db.put("mig_v20", True)
+
+
+# Gate for the team book and the style books (room._agents_trade): the deep test showed the old team rules lose
+# (−147R over 360 days, P(profit) 1%) and the entry agent's rules win (+44R, beats random entries 99.7% of the time).
+TEAM_RULE = dict(min_str=0.3, min_agree=4, trend_tf="1d")
+
+
+def team_ok(v):
+    if v.get("error") or v.get("action") != "trade":
+        return False
+    agree, strength = _tech(v)
+    return strength >= TEAM_RULE["min_str"] and agree >= TEAM_RULE["min_agree"] and _trend_ok(v, TEAM_RULE["trend_tf"])
 
 
 def _team_net():

@@ -35,7 +35,7 @@ function btView() {
   h += `<div class="btbar" dir="rtl">${b.running ? `<span class="btrun">⏳ בדיקה רצה… ${esc(b.progress || "")}</span>`
     : `<span>${L ? `עודכן ${btAgo(L.t)} · ${L.coins.length} מטבעות · ${Math.round((L.took || 0) / 60)} דק׳ ריצה` : "עוד לא רצה בדיקה"}</span>
        <span class="sp"></span><button class="ap" onclick="btRun()">▶ הרץ עכשיו</button>`}</div>`;
-  if (!L) return h + optView(b);
+  if (!L) return h + optView(b) + deepView();
   const books = Object.entries(L.books).sort((x, y) => y[1].sum - x[1].sum);
   h += `<div class="lgl">` + books.map(([k, s], i) => {
     const [em, he] = BT_NAME[k] || ["•", k], up = s.sum >= 0, col = COL[k] || "#2962ff", n = Object.keys(s.coins).length;
@@ -50,7 +50,7 @@ function btView() {
         <span>Max DD <b>${s.dd}</b></span><span>Coins + <b>${s.up}/${n}</b></span></div>
       <div class="btcs">${coins}</div></div>`;
   }).join("") + `</div>`;
-  h += optView(b);
+  h += optView(b) + deepView();
   const hold = Object.entries(L.hold || {});
   if (hold.length) h += `<div class="emptyrow" dir="rtl" style="padding:6px 10px">להשוואה, קנייה והחזקה באותה תקופה: ${hold.map(([c, v]) =>
     `<span class="num ${v >= 0 ? "up" : "dn"}">${esc(c)} ${v >= 0 ? "+" : ""}${v}%</span>`).join(" · ")}</div>`;
@@ -79,4 +79,22 @@ function optView(b) {
       <span>בדיקה <b class="num ${L.best.test >= 0 ? "up" : "dn"}">${L.best.test}%</b></span><span>ברירת מחדל בבדיקה <b class="num">${L.default.test}%</b></span></div>
     <div class="optw">${tbl}</div>
     <div class="btnote">המספרים בטבלה: תשואה ממוצעת למטבע <b>בתקופת הבדיקה</b>. מסגרת עבה = ההגדרה שבשימוש, מקווקו = ברירת המחדל. vectorbt משמש לדירוג בלבד, והבדיקה השבועית מעל מודדת את ההגדרה עם הכללים המדויקים של החדר.</div></div>`;
+}
+
+/* ---------- v20: the deep test (one year, full costs, monkey + luck tests) — the reasons behind the v20 changes ---------- */
+function deepView() {
+  if (S.deep === undefined) { S.deep = null; fetch("/static/deep.json?v=20").then(r => r.json()).then(d => { S.deep = d; if (S.bp === "bt") paintBottom(); }).catch(() => {}); }
+  const D = S.deep; if (!D) return "";
+  const V = { keep: ["✅", "נשאר"], fixed: ["🔧", "תוקן: מעכשיו עם הכללים של סוכן הכניסות"], off: ["⛔", "הושבת"] };
+  const sg = x => (x >= 0 ? "+" : "") + x;
+  const rows = D.rows.map(r => `<tr class="dv-${r.verdict}"><td>${esc(r.name)}</td><td>${r.n}</td>
+      <td class="num ${r.net >= 0 ? "up" : "dn"}"><b>${sg(r.net)}</b></td><td class="num">${sg(r.gross)}</td><td class="num">−${r.fees}</td>
+      <td>${r.p}%</td><td>${r.mk}%</td><td>${r.mkt}%</td><td>${r.dd95}</td><td>${V[r.verdict][0]} ${V[r.verdict][1]}</td></tr>`).join("");
+  return `<div class="lgc optc" dir="rtl"><div class="lgh"><b>🔬 הבדיקה העמוקה · ${esc(D.date)}</b></div>
+    <div class="lgs">${D.days} ימים על ${D.coins} מטבעות (AlphaTrend: ${D.alpha_days} ימים), ${esc(D.costs)}. כל המספרים ביחידות סיכון, אחרי עלויות.</div>
+    <div class="optw"><table class="optg dv"><tr><th>סוכן</th><th>עסקאות</th><th>נטו</th><th>לפני עלויות</th><th>עלויות</th>
+      <th title="מבחן המזל: באיזה אחוז מ-5,000 ערבובים התוצאה רווחית">סיכוי לרווח</th><th title="כמה אחוז מ-300 קופים (כניסה אקראית, כיוון אקראי) הוא ניצח">מנצח קוף</th>
+      <th title="קוף חכם: כניסה אקראית אבל תמיד עם המגמה היומית">מנצח קוף חכם</th><th title="הירידה הגרועה ב-95% מהמקרים">ירידה גרועה</th><th>החלטה</th></tr>${rows}</table></div>
+    <div class="btnote"><b>קוף</b> = כניסות אקראיות עם אותן יציאות בדיוק. <b>קוף חכם</b> = כניסה אקראית אבל תמיד עם המגמה היומית: מי שמנצח אותו מוסיף משהו מעבר למסנן.
+      <b>מבחן מתגלגל ל-AlphaTrend</b> (לומד 180 ימים, סוחר 90, ממשיך הלאה): ${sg(D.wf.net)} על ${D.wf.days} ימים שלא ראה, ${D.wf.n} עסקאות, סיכוי לרווח ${D.wf.p}%.</div></div>`;
 }

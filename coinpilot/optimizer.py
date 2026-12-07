@@ -18,7 +18,7 @@ from . import alpha as AL, store as db
 PERIODS = (7, 10, 14, 20, 28)
 COEFFS = (0.5, 1.0, 1.5, 2.0, 3.0)
 DAYS = 90
-FEE = 0.0006
+FEE = 0.00055 + 0.0002            # taker fee + slippage per side, same as the live room
 
 
 def available():
