@@ -12,7 +12,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon-192.png">
 <link rel="apple-touch-icon" href="/static/icon-180.png">
-<link rel="stylesheet" href="/static/pilot.css?v=23">
+<link rel="stylesheet" href="/static/pilot.css?v=24">
 </head>
 <body>
 <header class="top">
@@ -26,18 +26,21 @@
   <section class="card chartcard">
     <div class="chead">
       <div class="ctitle"><b id="ccoin">—</b><span id="cprice" class="num"></span><span id="cwhy" class="why"></span></div>
+      <div class="tfs mode" id="mode"><button data-m="agent" class="on">🤖 הסוכן + איתותים</button><button data-m="tv">📈 TradingView</button></div>
       <div class="tfs" id="tfs"><button data-tf="1h" class="on">שעה</button><button data-tf="4h">4 שעות</button><button data-tf="1d">יום</button></div>
     </div>
     <div id="chart" class="chart"></div>
+    <div id="tv" class="chart tv" hidden></div>
     <div class="legend" id="legend"></div>
   </section>
+  <section class="card sigcard" id="signals"></section>
   <section class="card think" id="think"></section>
   <section class="card" id="trades"></section>
   <section class="card" id="log"></section>
   <section class="card" id="proof"></section>
 </main>
 <footer class="foot">מסחר דמו על מחירים חיים מ-MEXC · לא ייעוץ השקעות</footer>
-<script src="/static/lwc.js?v=23"></script>
-<script src="/static/pilot.js?v=23"></script>
+<script src="/static/lwc.js?v=24"></script>
+<script src="/static/pilot.js?v=24"></script>
 </body>
 </html>

@@ -205,6 +205,11 @@ def view(coin, tf="1h"):
         marks.append(dict(t=int(h["ts"]), kind="in", side=h["side"], text=("BUY" if h["side"] > 0 else "SELL") + " · " + ADVISORS.get(h["opened_by"], "")))
         if h["status"] == "closed" and h["exit_ts"]:
             marks.append(dict(t=int(h["exit_ts"]), kind="out", side=h["side"], text=f"{'+' if (h['pnl'] or 0) >= 0 else ''}{(h['pnl'] or 0):.2f}$"))
+    if coin in COINS:
+        from . import sig as SG
+        for g in SG.coin_signals(coin):
+            marks.append(dict(t=g["t"], kind="sig", side=g["side"], adv=g["adv"],
+                              text=("● פעיל " if g["status"] == "live" else "") + f"{g['r']:+.1f}R"))
     return dict(coin=coin, tf=tf, source=src, candles=rows, lines=lines, zones=zones, positions=pos, marks=marks, consult=c)
 
 

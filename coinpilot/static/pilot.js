@@ -1,5 +1,6 @@
-/* CoinPilot v23 — one agent, one chart. The agent picks the coin, explains what it thinks, draws it, trades it. */
-const S = { st: null, view: null, tf: "1h", coin: null, tab: "open", chart: null, series: {}, lines: [], plines: [], markers: null, lastView: 0 };
+/* CoinPilot v24 — one agent, one chart (+ full TradingView, + signals feed). The agent picks the coin, explains what it thinks, draws it, trades it. */
+const S = { st: null, view: null, tf: "1h", coin: null, tab: "open", chart: null, series: {}, lines: [], plines: [], markers: null, lastView: 0, mode: "agent", sig: null, sigF: "all", tvKey: "" };
+try { S.mode = localStorage.getItem("cp-mode") || "agent"; } catch (e) {}
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const usd = x => (x < 0 ? "−$" : "$") + Math.abs(x).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -29,7 +30,7 @@ function toggleTheme() {
   const dark = !(document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   try { localStorage.setItem("cp-theme", dark ? "dark" : "light"); } catch (e) {}
-  applyTheme(); buildChart(); drawView();
+  applyTheme(); buildChart(); drawView(); if (S.mode === "tv") drawTV();
 }
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
@@ -70,11 +71,15 @@ function drawView() {
   }
   if (v.positions.length) leg.push(`<span><i style="background:#f23645"></i>סטופ</span><span><i style="background:#089981"></i>יעד</span>`);
   const t0 = v.candles.length ? v.candles[0][0] : 0;
-  const mk = v.marks.filter(m => m.t >= t0).map(m => ({
-    time: m.t - (m.t % sec), position: m.kind === "in" ? (m.side > 0 ? "belowBar" : "aboveBar") : (m.side > 0 ? "aboveBar" : "belowBar"),
-    color: m.kind === "in" ? (m.side > 0 ? "#089981" : "#f23645") : "#787b86", shape: m.kind === "in" ? (m.side > 0 ? "arrowUp" : "arrowDown") : "circle", text: m.text,
-  })).sort((a, b) => a.time - b.time);
+  const tCap = v.candles.length ? v.candles[v.candles.length - 1][0] : 0;
+  const mk = v.marks.filter(m => m.t >= t0).map(m => {
+    const time = Math.min(m.t - (m.t % sec), tCap), below = m.side > 0;
+    if (m.kind === "sig") return { time, position: below ? "belowBar" : "aboveBar", color: below ? "#089981" : "#f23645", shape: below ? "arrowUp" : "arrowDown", text: m.text, size: 1.3 };
+    if (m.kind === "in") return { time, position: below ? "belowBar" : "aboveBar", color: "#2962ff", shape: "circle", text: "🤖 נכנס" };
+    return { time, position: below ? "aboveBar" : "belowBar", color: "#787b86", shape: "square", text: "יצא " + m.text };
+  }).sort((a, b) => a.time - b.time);
   S.markers.setMarkers(mk);
+  leg.push(`<span><b style="color:#089981">▲</b> איתות קנייה</span><span><b style="color:#f23645">▼</b> איתות מכירה</span>`);
   $("legend").innerHTML = leg.join("") || `<span>בגרף היומי: קו המגמה (EMA50) · בגרף השעתי: קו ה-AlphaTrend</span>`;
 }
 
@@ -86,8 +91,66 @@ async function loadView(force) {
     const v = await api(`/api/view/${coin}?tf=${S.tf}`);
     const changed = !S.view || S.view.coin !== v.coin || S.view.tf !== v.tf;
     S.view = v; drawView(); if (changed) S.chart.timeScale().fitContent();
+    if (S.mode === "tv") drawTV();
     paintThink();
   } catch (e) { $("legend").textContent = "אין נתוני גרף כרגע: " + e.message; }
+}
+
+/* ---------- full TradingView chart ---------- */
+function tvLoad() {
+  return new Promise((ok, no) => {
+    if (window.TradingView) return ok();
+    const sc = document.createElement("script"); sc.src = "https://s3.tradingview.com/tv.js"; sc.onload = ok; sc.onerror = no;
+    document.head.appendChild(sc);
+  });
+}
+async function drawTV() {
+  const coin = S.coin || (S.st && S.st.focus); if (!coin) return;
+  const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  const key = coin + S.tf + dark; if (S.tvKey === key && $("tv").children.length) return;
+  S.tvKey = key;
+  try { await tvLoad(); } catch (e) { $("tv").innerHTML = `<div class="empty">לא הצלחתי לטעון את TradingView. בדוק חיבור לאינטרנט.</div>`; return; }
+  $("tv").innerHTML = "";
+  new TradingView.widget({
+    container_id: "tv", autosize: true, symbol: `BINANCE:${coin}USDT`, interval: { "1h": "60", "4h": "240", "1d": "D" }[S.tf],
+    timezone: "Asia/Jerusalem", theme: dark ? "dark" : "light", style: "1", locale: "he_IL", allow_symbol_change: true,
+    hide_side_toolbar: false, withdateranges: true, details: false, studies: ["STD;EMA", "STD;RSI"],
+  });
+}
+function setMode(m) {
+  S.mode = m; try { localStorage.setItem("cp-mode", m); } catch (e) {}
+  document.querySelectorAll("#mode button").forEach(b => b.classList.toggle("on", b.dataset.m === m));
+  $("chart").hidden = m === "tv"; $("legend").hidden = m === "tv"; $("tv").hidden = m !== "tv";
+  if (m === "tv") drawTV(); else { S.chart && S.chart.timeScale().fitContent(); }
+}
+
+/* ---------- signals ---------- */
+const STX = { target: "✓ הגיע ליעד", stop: "✗ סטופ", trail: "סטופ נגרר", expired: "⌛ פג תוקף", live: "● פעיל" };
+async function loadSignals() {
+  try { S.sig = await api("/api/signals"); paintSignals(); } catch (e) { $("signals").innerHTML = `<h3>📡 איתותים</h3><div class="empty">טוען איתותים…</div>`; }
+}
+function paintSignals() {
+  const d = S.sig; if (!d) { $("signals").innerHTML = `<h3>📡 איתותים</h3><div class="empty">טוען איתותים מכל 10 המטבעות…</div>`; return; }
+  let L = d.signals;
+  if (S.sigF === "live") L = L.filter(x => x.status === "live");
+  if (S.sigF === "coin") { const c = S.coin || (S.st && S.st.focus); L = L.filter(x => x.coin === c); }
+  const now = Date.now() / 1000;
+  const row = x => {
+    const cls = x.status === "live" ? "live" : x.r > 0.05 ? "win" : x.r < -0.05 ? "loss" : "flat";
+    return `<div class="sg ${now - x.t < 6 * 3600 ? "new" : ""}" onclick="pick('${x.coin}')">
+      <span class="dir ${x.side > 0 ? "l" : "s"}">${x.side > 0 ? "▲ קנייה" : "▼ מכירה"}</span>
+      <span class="mid"><b>${x.coin}/USDT</b><span>${ADV[x.adv]} · ${ago(x.t)}${x.taken ? " · 🤖 הסוכן נכנס" : ""}</span></span>
+      <span class="st ${cls}">${STX[x.status]} ${sg(x.r, 1)}R</span>
+      <span class="lv"><span>כניסה <b class="num">${px(x.entry)}</b></span><span>סטופ <b class="num">${px(x.sl)}</b></span>${x.tp ? `<span>יעד <b class="num">${px(x.tp)}</b></span>` : `<span>יעד: סטופ נגרר</span>`}</span>
+    </div>`;
+  };
+  const st = d.stats, near = S.st ? S.st.coins.filter(c => c.to_break != null).sort((a, b) => a.to_break - b.to_break).slice(0, 4) : [];
+  $("signals").innerHTML = `<h3>📡 איתותים<span class="sp"></span><small>${d.days_h1} ימים · כל 10 המטבעות</small></h3>
+    <div class="sgsum"><span>פעילים: <b>${st.live}</b></span><span>הסתיימו: <b>${st.n}</b></span>${st.win != null ? `<span>הצליחו: <b>${st.win}%</b></span>` : ""}<span>סה״כ: <b class="${st.sum >= 0 ? "up" : "dn"}">${sg(st.sum, 1)}R</b></span></div>
+    ${near.length ? `<div class="sub">הכי קרובים לאיתות הבא (פריצת 20 יום)</div><div class="near">${near.map(c => `<button onclick="pick('${c.coin}')">${c.coin} · ${c.to_break} ATR</button>`).join("")}</div>` : ""}
+    <div class="tabs"><button class="${S.sigF === "all" ? "on" : ""}" onclick="S.sigF='all';paintSignals()">הכל</button><button class="${S.sigF === "live" ? "on" : ""}" onclick="S.sigF='live';paintSignals()">פעילים (${st.live})</button><button class="${S.sigF === "coin" ? "on" : ""}" onclick="S.sigF='coin';paintSignals()">המטבע בגרף</button></div>
+    <div class="sigs">${L.length ? L.map(row).join("") : `<div class="empty">אין איתותים כאן כרגע.</div>`}</div>
+    <div class="sub" style="margin-top:8px">R = כמה פעמים הסיכון. ‎+2.5R = הרווחת פי 2.5 ממה שסיכנת. ‎−1R = הפסדת את הסיכון. כל האיתותים לפי אותם כללים שהסוכן סוחר בהם.</div>`;
 }
 
 /* ---------- panels ---------- */
@@ -173,11 +236,14 @@ async function refresh() {
   try {
     S.st = await api("/api/state");
     paintTop(); paintTrades(); paintLog(); paintProof();
+    const sl = document.querySelector("#signals .sigs"); if (S.sig && (!sl || sl.scrollTop === 0)) paintSignals();
     await loadView(false);
   } catch (e) { $("cwhy").textContent = "אין חיבור לשרת: " + e.message; }
 }
 async function pick(coin) {
   S.coin = coin;
+  if (S.sigF === "coin") paintSignals();
+  window.scrollTo({ top: 0, behavior: "smooth" });
   await api(`/api/focus/${coin || "auto"}`, { method: "POST" }).catch(() => {});
   await refresh(); await loadView(true);
 }
@@ -192,8 +258,10 @@ document.getElementById("tfs").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   S.tf = b.dataset.tf; document.querySelectorAll("#tfs button").forEach(x => x.classList.toggle("on", x === b)); loadView(true);
 });
+document.getElementById("mode").addEventListener("click", e => { const b = e.target.closest("button"); if (b) setMode(b.dataset.m); });
 
-applyTheme(); buildChart(); refresh();
+applyTheme(); buildChart(); paintSignals(); refresh().then(() => setMode(S.mode)); loadSignals();
+setInterval(loadSignals, 60000);
 setInterval(refresh, 15000);
 setInterval(() => loadView(true), 60000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

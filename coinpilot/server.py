@@ -12,7 +12,7 @@ from . import config as C, data as X, store as db, book as B, pilot as P, backte
 log = logging.getLogger("coinpilot")
 STATIC = C.ROOT / "static"
 TICK_SECONDS = 20
-VERSION = "v23"
+VERSION = "v24"
 _BOOT = time.time()
 
 
@@ -110,6 +110,12 @@ def ping():
 @app.get("/api/state")
 async def state():
     return await asyncio.to_thread(P.state)
+
+
+@app.get("/api/signals")
+async def signals():
+    from . import sig as SG
+    return await asyncio.to_thread(SG.feed, P.COINS)
 
 
 @app.get("/api/view/{coin}")
