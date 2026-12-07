@@ -83,7 +83,7 @@ function optView(b) {
 
 /* ---------- v20: the deep test (one year, full costs, monkey + luck tests) — the reasons behind the v20 changes ---------- */
 function deepView() {
-  if (S.deep === undefined) { S.deep = null; fetch("/static/deep.json?v=21").then(r => r.json()).then(d => { S.deep = d; if (S.bp === "bt") paintBottom(); }).catch(() => {}); }
+  if (S.deep === undefined) { S.deep = null; fetch("/static/deep.json?v=22").then(r => r.json()).then(d => { S.deep = d; if (S.bp === "bt") paintBottom(); }).catch(() => {}); }
   const D = S.deep; if (!D) return "";
   const V = { keep: ["✅", "נשאר"], fixed: ["🔧", "תוקן: מעכשיו עם הכללים של סוכן הכניסות"], off: ["⛔", "הושבת"] };
   const sg = x => (x >= 0 ? "+" : "") + x;

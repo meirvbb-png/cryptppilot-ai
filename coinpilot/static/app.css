@@ -682,3 +682,55 @@ table.dv td:first-child{text-align:right}
 .dv-keep td:last-child{color:#22ab94}
 table.optg td{direction:ltr;unicode-bidi:isolate}
 table.dv td:first-child,table.dv td:last-child{direction:rtl}
+
+/* ---------- v22 · Apple HIG polish (from the reviewed apple-design skills) ----------
+   Touch only, so the desktop layout stays as it is. Rules used:
+   1 response on press (instant :active feedback, no 300ms tap delay) · 2 tap targets toward 44pt
+   (hit area grows, the visual stays compact) · 3 nothing under 11px on a phone · 4 reduced motion /
+   transparency / contrast are respected · 5 translucent bottom bar, content scrolls under it
+   · 6 tabular numbers and tighter tracking on large figures. */
+html{-webkit-text-size-adjust:100%}
+button,a,select,input,[onclick],.tog,.agrow{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+@media (pointer:coarse){
+  button:not(:disabled),[onclick],select{transition:transform 90ms ease-out,filter 90ms ease-out}
+  button:not(:disabled):active,[onclick]:active,select:active{transform:scale(.96);filter:brightness(.94)}
+  .agrow:active{transform:none;background:#e8eefc}
+  /* hit areas: min 36px tall on controls, 44px on the main actions; small chips get an invisible halo */
+  button,select,.pfsel,.thm{min-height:36px}
+  /* chart overlays sit on top of the candles: keep them compact, grow only the touch halo */
+  .chd .t{white-space:nowrap}
+  .chd button,.tb button{min-height:0}
+  .chd .tfs button{min-height:26px;min-width:30px;font-size:11.5px;padding:0 6px}
+  .tb button{position:relative}
+  .tb button::after,.chd .exp::after{content:"";position:absolute;inset:-8px -4px}
+  .chd .exp{position:relative}
+  .xx,.xx.tgl{min-height:36px;min-width:36px;padding:0 8px}
+  .bnav button{min-height:52px}
+  .tog{width:40px;height:24px;border-radius:12px}
+  .tog::after{width:20px;height:20px}
+  .agrow{padding:6px 2px;min-height:34px}
+  .affilt button,.ask .sty button{min-height:32px;padding:0 10px;font-size:12px}
+  /* readable text: nothing below 11px */
+  .chd .ohlc,.tb .pxx,.cur span,.agp,.act .tag,.fpt .tag,.mini .mv small,.pc small,.note,.affilt button,
+  .ghd .new,.hero .new,.act .tt,.ax,.lab,.mc i,.coach li i,.gpg button span{font-size:11px}
+  .cvleg{font-size:11px}
+  .bnav button{font-size:11px}
+}
+/* big money numbers: tabular figures, tighter tracking as type grows */
+.num,.pc b,.ax,.lab,.chd .ohlc{font-variant-numeric:tabular-nums}
+.pc b{letter-spacing:-.01em}
+/* translucent bottom bar on phones: content scrolls under a frosted layer */
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  @media (max-width:900px){
+    .bnav{background:color-mix(in srgb,var(--pane,#fff) 88%,transparent) !important;
+      -webkit-backdrop-filter:blur(18px) saturate(180%);backdrop-filter:blur(18px) saturate(180%)}
+  }
+}
+/* accessibility preferences */
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;scroll-behavior:auto !important}
+  button:active,[onclick]:active{transform:none !important}
+}
+@media (prefers-reduced-transparency:reduce){.bnav{background:var(--pane,#fff) !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important}}
+@media (prefers-contrast:more){:root{--mut:#4a4f5a;--line:#8a8f99}}
+:focus-visible{outline:2px solid #2962ff;outline-offset:2px}
