@@ -2,7 +2,7 @@
 
   1. LEARN  — try a grid of period × coeff on the OLDER 90 days (10 coins, 1h, daily-trend filter on).
   2. CHECK  — take the best one and run it on the NEWER 90 days it never saw.
-  3. ADOPT  — only if it is profitable there AND at least as good as the default (14, 1.0). Otherwise keep the default.
+  3. ADOPT  — only if it is profitable there AND at least as good as the default (alpha.DEFAULT). Otherwise keep the default.
 
 vectorbt runs all 25 settings at once per coin. Its stops are the same 1.5 ATR stop / 2.5R target as the room;
 the 72h expiry and break-even move aren't modelled here, so this ranks settings — the weekly backtest (backtest.py)

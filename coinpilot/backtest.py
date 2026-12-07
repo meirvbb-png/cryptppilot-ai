@@ -1,21 +1,18 @@
-"""Weekly backtest of the agents league, run inside the app on MEXC history.
+"""Weekly backtest of the one agent, run inside the app on MEXC history (last DAYS days, its 10 coins).
 
-Replays the last DAYS days bar by bar with the app's own technical analysts (trend, structure, momentum,
-mean-reversion, levels + the skeptic) and the same entry rules the league books use live (league.RULES),
-then manages each trade like the room does: stop first, then target, then expiry; stop to break-even at +1R;
-taker fee + slippage (0.075%) per side. Results are in R (1R = what the trade risked).
-
-Order flow / positioning / sentiment / news have no history, so they sit out here — the live books use them.
-Before it, the fair optimizer (optimizer.py, vectorbt) picks the AlphaTrend agent's settings.
-Runs in one background thread, about once a week (and once after a fresh start), results kept in the store.
+Replays both advisors exactly like the agent trades them — AlphaTrend (1h, daily-trend filter, 1.5 ATR stop, 2.5R
+target, 72h, break-even at +1R) and the daily rider (20-day breakout with the trend, stop pulled along the 10-day
+channel, break-even at +1R, 60 days) — then applies the agent's rule: one trade per coin per advisor, never long and
+short on the same coin at once. Taker fee + slippage (0.075%) per side. Results in R (1R = what a trade risked).
+Before it, the fair optimizer (optimizer.py, vectorbt) picks AlphaTrend's settings. Runs about once a week.
 """
 import threading, time
 import numpy as np, pandas as pd
-from . import agents as AG, alpha as AL, data as X, rider as RD, store as db, league as LG, optimizer as OPT
+from . import alpha as AL, data as X, rider as RD, store as db, optimizer as OPT
 
-DAYS, SCALP_DAYS, RIDER_DAYS = 90, 45, 365     # the daily rider trades rarely, so it gets a year
+DAYS = 365
 EVERY = 7 * 86400
-FEE = 0.00055 + 0.0002            # taker fee + slippage per side, same as the live room
+FEE = 0.00055 + 0.0002            # taker fee + slippage per side, same as the live book
 WARM = 300
 TF_MAP = {"5min": "5m", "15min": "15m", "1h": "1h", "4h": "4h", "1d": "1D"}
 SEC = {"5min": 300, "15min": 900, "1h": 3600, "4h": 14400, "1d": 86400}
@@ -44,17 +41,6 @@ def _hist(coin, tf, t0, t1):
     return df[~df.index.duplicated()].sort_index()
 
 
-def panel(fr):
-    """The technical half of the analyst panel, scored like agents.analyze."""
-    core = [AG.agent_trend(fr), AG.agent_structure(fr), AG.agent_momentum(fr, {}), AG.agent_meanrev(fr), AG.agent_levels(fr)]
-    sk = AG.agent_skeptic(fr, {}, core)
-    score = sum(a["bias"] * a["conf"] for a in core); w = sum(a["conf"] for a in core) or 1
-    d = int(np.sign(score)); strength = abs(score) / w
-    agree = sum(1 for a in core if a["bias"] == d and d)
-    ok = not sk["veto"] and d != 0 and agree >= 3 and strength >= 0.22
-    return dict(d=d, ok=ok, strength=strength, agree=agree, mom=core[2], atr=core[4]["levels"]["atr"])
-
-
 def run_alpha(coin, end):
     """AlphaTrend agent: its own 1h signal + daily filter, exits exactly like the room (BE at +1R, 72h expiry)."""
     t0 = end - DAYS * 86400; p = AL.params()
@@ -71,7 +57,7 @@ def run_alpha(coin, end):
             elif (d > 0 and hi[i] >= pos["tp"]) or (d < 0 and lo[i] <= pos["tp"]): ex = pos["tp"]
             elif i - pos["i"] >= AL.EXP_H: ex = cl[i]
             if ex is not None:
-                rs.append(d * (ex - pos["e"]) / pos["r"] - FEE * (pos["e"] + ex) / pos["r"]); pos = None
+                rs.append(dict(t=int(h1.ts.values[pos["i"]]), tx=int(h1.ts.values[i]), side=d, r=d * (ex - pos["e"]) / pos["r"] - FEE * (pos["e"] + ex) / pos["r"])); pos = None
             elif ((hi[i] - pos["e"]) if d > 0 else (pos["e"] - lo[i])) >= pos["r"]:
                 pos["sl"] = pos["e"]
             continue
@@ -79,13 +65,13 @@ def run_alpha(coin, end):
             continue
         d = int(sig[i]); e = cl[i]; r = max(AL.SL_ATR * a[i], 0.004 * e)
         pos = dict(d=d, e=e, r=r, sl=e - d * r, tp=e + d * AL.TP_R * r, i=i)
-    return dict(rs=[round(x, 3) for x in rs], hold=round((cl[-1] / cl[i0] - 1) * 100, 1), days=DAYS)
+    return dict(trades=rs, hold=round((cl[-1] / cl[i0] - 1) * 100, 1))
 
 
 def run_rider(coin, end):
     """Daily rider on daily bars, exactly like the room runs it: stop 2×ATR, pulled along the 10-day channel,
     break-even at +1R, 60-day expiry. Same-day stop/BE ambiguity is resolved against us (stop first)."""
-    t0 = end - RIDER_DAYS * 86400
+    t0 = end - DAYS * 86400
     d1 = _hist(coin, "1d", t0 - WARM * 86400, end)
     d1 = d1[d1.ts < end - 86400]                                  # closed days only
     hi, lo, cl = d1.high.values, d1.low.values, d1.close.values
@@ -105,7 +91,7 @@ def run_rider(coin, end):
             elif i - pos["i"] >= RD.EXP_H // 24:
                 ex = cl[i]
             if ex is not None:
-                rs.append(d * (ex - pos["e"]) / pos["r"] - FEE * (pos["e"] + ex) / pos["r"]); pos = None
+                rs.append(dict(t=int(d1.ts.values[pos["i"]]) + 86400, tx=int(d1.ts.values[i]) + 86400, side=d, r=d * (ex - pos["e"]) / pos["r"] - FEE * (pos["e"] + ex) / pos["r"])); pos = None
             elif not pos["be"] and ((hi[i] - pos["e"]) if d > 0 else (pos["e"] - lo[i])) >= pos["r"]:
                 pos["be"] = True
                 if d > 0 and pos["e"] > pos["sl"] or d < 0 and pos["e"] < pos["sl"]:
@@ -116,131 +102,68 @@ def run_rider(coin, end):
             continue
         e = cl[i]; r = max(RD.SL_ATR * a[i], 0.004 * e)
         pos = dict(d=d, e=e, r=r, sl=e - d * r, i=i, be=False)
-    return dict(rs=[round(x, 3) for x in rs], hold=round((cl[-1] / cl[i0] - 1) * 100, 1), days=RIDER_DAYS)
+    return dict(trades=rs)
 
 
-def run_one(coin, agent, end):
-    if agent == "alpha":
-        return run_alpha(coin, end)
-    if agent == "rider":
-        return run_rider(coin, end)
-    style = LG.STYLE[agent]; st = AG.STYLES[style]; rule = LG.RULES[agent]
-    days = SCALP_DAYS if agent == "scalper" else DAYS
-    t0 = end - days * 86400
-    ttf = rule.get("trend_tf")
-    tfs = set(st["tfs"]) | ({ttf} if ttf else set()) | (set(AG.STYLES["day"]["tfs"]) if agent == "hedge" else set())
-    frames = {tf: _hist(coin, tf, t0 - WARM * SEC[tf], end) for tf in tfs}
-    fast_tf = st["tfs"][0]; fast = frames[fast_tf]; fsec = SEC[fast_tf]
-    idx = int(np.searchsorted(fast.ts.values, t0))
-    hi, lo, cl, ts = (fast[k].values for k in ("high", "low", "close", "ts"))
-    step = 2 if agent == "scalper" else 1
-
-    def view(t, keys):
-        out = {}
-        for tf in keys:
-            df = frames[tf]; j = np.searchsorted(df.ts.values, t - SEC[tf] + 1, side="right")
-            if j >= 60:
-                out[tf] = df.iloc[max(0, j - 300):j]
-        return out
-
-    rs, pos = [], None
-    for i in range(idx, len(fast)):
-        tc = int(ts[i]) + fsec
-        if pos:
-            s = pos["side"]; ex = None
-            if (s > 0 and lo[i] <= pos["sl"]) or (s < 0 and hi[i] >= pos["sl"]):
-                ex = pos["sl"]
-            elif (s > 0 and hi[i] >= pos["tp"]) or (s < 0 and lo[i] <= pos["tp"]):
-                ex = pos["tp"]
-            elif tc >= pos["exp"]:
-                ex = cl[i]
-            if ex is not None:
-                risk = pos["risk"]
-                rs.append(s * (ex - pos["entry"]) / risk - FEE * (pos["entry"] + ex) / risk)
-                pos = None
-            elif ((hi[i] - pos["entry"]) if s > 0 else (pos["entry"] - lo[i])) >= pos["risk"]:
-                pos["sl"] = pos["entry"]
+def combine(trades):
+    """The agent's rule over all trades of all coins: one per coin per advisor, no opposite sides on one coin."""
+    kept, open_ = [], []
+    for t in sorted(trades, key=lambda x: (x["t"], x["adv"] != "rider")):
+        open_ = [o for o in open_ if o["tx"] > t["t"]]
+        if any(o["coin"] == t["coin"] and (o["adv"] == t["adv"] or o["side"] != t["side"]) for o in open_):
             continue
-        if (i - idx) % step or i >= len(fast) - 1:
-            continue
-        fr = view(tc, st["tfs"])
-        if len(fr) < len(st["tfs"]):
-            continue
-        try:
-            p = panel(fr)
-        except Exception:
-            continue
-        if not p["ok"] or p["strength"] < rule.get("min_str", 0) or p["agree"] < rule.get("min_agree", 0):
-            continue
-        if ttf:
-            tv = view(tc, [ttf])
-            if ttf not in tv or AG.agent_trend(tv)["bias"] != p["d"]:
-                continue
-        if agent == "scalper" and not (p["mom"]["bias"] == p["d"] and p["mom"]["conf"] >= rule["min_mom"]):
-            continue
-        if agent == "hedge":
-            try:
-                team = panel(view(tc, AG.STYLES["day"]["tfs"]))
-            except Exception:
-                continue
-            tdir = team["d"] if team["ok"] else 0
-            if not ((tdir and p["d"] * tdir < 0) or (not tdir and p["strength"] * 100 >= rule["flat_str"])):
-                continue
-        price = float(cl[i]); sl_d = max(st["atr"] * p["atr"], 0.004 * price); tp_d = (st["tp"] + p["strength"]) * sl_d
-        pos = dict(side=p["d"], entry=price, sl=price - p["d"] * sl_d, risk=sl_d, tp=price + p["d"] * tp_d,
-                   exp=tc + st["exp_h"] * 3600)
-    return dict(rs=[round(r, 3) for r in rs], hold=round((cl[-1] / cl[idx] - 1) * 100, 1), days=days)
+        kept.append(t); open_.append(t)
+    return kept
 
 
 def _stats(rs):
-    n = len(rs)
-    if not n:
-        return dict(n=0, win=0, sum=0, avg=0, dd=0)
-    eq = pk = dd = 0
-    for r in rs:
-        eq += r; pk = max(pk, eq); dd = max(dd, pk - eq)
-    return dict(n=n, win=round(100 * sum(1 for r in rs if r > 0) / n), sum=round(sum(rs), 1),
-                avg=round(sum(rs) / n, 2), dd=round(dd, 1))
+    rs = [x for x in rs]
+    if not rs:
+        return dict(n=0, sum=0, avg=0, win=0, dd=0)
+    eq = np.cumsum(rs); dd = float(np.max(np.maximum.accumulate(eq) - eq))
+    return dict(n=len(rs), sum=round(float(sum(rs)), 1), avg=round(float(np.mean(rs)), 3),
+                win=round(100 * sum(1 for x in rs if x > 0) / len(rs)), dd=round(dd, 1))
 
 
 def run(coins=None):
     if not _lock.acquire(blocking=False):
         return False
     try:
+        from . import pilot as P
         _state.update(running=True, started=time.time(), progress="")
-        from . import room as R
-        coins = (coins or R.watchlist())[:10]
+        coins = coins or P.COINS
         end = int(time.time()) // 3600 * 3600
-        if OPT.available():                                   # fair optimizer first: it picks AlphaTrend's settings
+        if OPT.available():
             _state["progress"] = "optimizer (vectorbt)"
             try:
                 OPT.run(coins, _hist); db.put("opt_err", None)
             except Exception as e:
                 db.put("opt_err", str(e))
-        out = dict(t=time.time(), end=end, days=DAYS, scalp_days=SCALP_DAYS, coins=coins, books={}, hold={}, errors=[])
-        jobs = [(a, c) for a in LG.RULES for c in coins]
-        for k, (agent, coin) in enumerate(jobs):
-            _state["progress"] = f"{k}/{len(jobs)} · {agent} {coin}"
-            try:
-                r = run_one(coin, agent, end)
-            except Exception as e:
-                out["errors"].append(f"{agent} {coin}: {e}"); continue
-            b = out["books"].setdefault(agent, dict(coins={}, rs=[]))
-            b["coins"][coin] = dict(_stats(r["rs"]), days=r["days"])
-            b["rs"] += r["rs"]
-            if agent == "entry":
-                out["hold"][coin] = r["hold"]
-        for agent, b in out["books"].items():
-            b.update(_stats(b.pop("rs")))
-            b["up"] = sum(1 for c in b["coins"].values() if c["sum"] > 0)
-            b["rule"] = LG.RULES[agent].get("say", "")
-            if agent == "alpha":
-                b["params"] = AL.params()
-        out["took"] = round(time.time() - _state["started"])
-        db.put("bt_last", out)
-        hist = db.get("bt_hist", []) or []
-        hist.append(dict(t=out["t"], **{a: dict(sum=b["sum"], n=b["n"], avg=b["avg"]) for a, b in out["books"].items()}))
-        db.put("bt_hist", hist[-26:])
+        allt, errors, hold = [], [], {}
+        for k, coin in enumerate(coins):
+            _state["progress"] = f"{k + 1}/{len(coins)} · {coin}"
+            for adv, fn in (("alpha", run_alpha), ("rider", run_rider)):
+                try:
+                    r = fn(coin, end)
+                except Exception as e:
+                    errors.append(f"{adv} {coin}: {e}"); continue
+                allt += [dict(t, coin=coin, adv=adv) for t in r["trades"]]
+                if adv == "alpha":
+                    hold[coin] = r["hold"]
+        kept = combine(allt)
+        kept.sort(key=lambda t: t["tx"])
+        eq, curve = 0.0, []
+        for t in kept:
+            eq += t["r"]; curve.append([t["tx"], round(eq, 2)])
+        out = dict(t=time.time(), end=end, days=DAYS, coins=coins, errors=errors, hold=hold, params=AL.params(),
+                   agent=_stats([t["r"] for t in kept]), curve=curve[-400:],
+                   advisors={a: _stats([t["r"] for t in kept if t["adv"] == a]) for a in ("alpha", "rider")},
+                   per_coin={c: round(sum(t["r"] for t in kept if t["coin"] == c), 1) for c in coins},
+                   took=round(time.time() - _state["started"]))
+        db.put("bt_one", out)
+        hist = db.get("bt_one_hist", []) or []
+        hist.append(dict(t=out["t"], sum=out["agent"]["sum"], n=out["agent"]["n"]))
+        db.put("bt_one_hist", hist[-26:])
         return True
     finally:
         _state.update(running=False, progress="")
@@ -248,18 +171,17 @@ def run(coins=None):
 
 
 def due():
-    last = db.get("bt_last") or {}
+    last = db.get("bt_one") or {}
     return not _state["running"] and time.time() - (last.get("t") or 0) >= EVERY
 
 
 def start():
-    """Kick off a run in the background (no-op if one is already going)."""
     if _state["running"]:
         return False
     threading.Thread(target=run, daemon=True, name="backtest").start()
     return True
 
 
-def status():
-    return dict(running=_state["running"], progress=_state["progress"], started=_state["started"],
-                last=db.get("bt_last"), opt=OPT.status(), opt_err=db.get("opt_err"), hist=db.get("bt_hist", []) or [], every_days=EVERY // 86400)
+def summary():
+    return dict(running=_state["running"], progress=_state["progress"], last=db.get("bt_one"),
+                hist=db.get("bt_one_hist", []) or [], opt=OPT.status(), opt_err=db.get("opt_err"))

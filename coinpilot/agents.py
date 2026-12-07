@@ -129,7 +129,7 @@ def agent_structure(frames):
         bias, tag = trend, ("מבנה עולה HH/HL" if trend > 0 else "מבנה יורד LH/LL" if trend < 0 else "מבנה דשדוש")
     conf = round(min(90, (70 if (bos or brk) else 45) + 10 * (trend == bias)))
     return dict(name="מבנה שוק SMC", emoji="🏛️", bias=bias, conf=conf if bias else 25, say=tag,
-                detail=f"שיא אחרון {sh:.4g} · שפל אחרון {sl:.4g}")
+                detail=f"שיא אחרון {sh:,.6g} · שפל אחרון {sl:,.6g}")
 
 
 def agent_meanrev(frames):
@@ -209,8 +209,8 @@ def agent_levels(frames):
     bias = int(np.sign(bias)) if abs(bias) >= 1 else (1 if near_lo < near_hi else -1)
     conf = round(min(85, 45 + 20 * (c > hi or c < lo)))
     return dict(name="רמות מחיר", emoji="📏", bias=bias, conf=conf,
-                say=(f"פרץ את השיא ({hi:.4g})" if c > hi else f"שבר את השפל ({lo:.4g})" if c < lo
-                     else f"בין תמיכה {lo:.4g} להתנגדות {hi:.4g}"),
+                say=(f"פרץ את השיא ({hi:,.6g})" if c > hi else f"שבר את השפל ({lo:,.6g})" if c < lo
+                     else f"בין תמיכה {lo:,.6g} להתנגדות {hi:,.6g}"),
                 detail=f"range40 {lo:.4g}–{hi:.4g} · ATR {a:.4g}",
                 levels=dict(atr=float(a), hi=float(hi), lo=float(lo), price=float(c)))
 

@@ -12,7 +12,9 @@ period/coeff come from the fair optimizer (optimizer.py) when it found settings 
 import numpy as np, pandas as pd
 from . import data as X, store as db
 
-DEFAULT = dict(period=14, coeff=1.0)
+# v23: default 10/3 — the setting the walk-forward test (learn 180 days, trade the next 90, 540 days) picked most
+# often (10/3 ×2, 10/2, 7/3, 14/2, 28/3). The published 14/1 lost after costs in the deep test (−18.9R / 360 days).
+DEFAULT = dict(period=10, coeff=3.0)
 TF, EXP_H, SL_ATR, TP_R = "1h", 72, 1.5, 2.5
 
 

@@ -1,7 +1,7 @@
 {
-  "name": "CoinPilot — Swarm 6",
+  "name": "CoinPilot",
   "short_name": "CoinPilot",
-  "description": "Live crypto agent room · demo trading on live prices",
+  "description": "One agent · demo trading on live prices",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
