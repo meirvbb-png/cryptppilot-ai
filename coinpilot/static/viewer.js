@@ -24,6 +24,7 @@ function vEl() {
       <div class="cvq num" id="cvq"></div>
       <span class="sp"></span>
       <div class="seg" id="cvmode"><button data-m="lw" onclick="vMode('lw')" title="Pro chart (TradingView Lightweight Charts) — the agents draw on it: trades, SL / TP, structure, signals">📈 Pro</button><button data-m="cp" onclick="vMode('cp')" title="The classic CoinPilot canvas chart">Classic</button><button data-m="tv" onclick="vMode('tv')" title="The real TradingView chart: all its indicators and drawing tools">TradingView</button></div>
+      <button class="cvfoc" id="cvfoc" onclick="focusToggle()" title="Focus room: every agent's view of this coin">🎯 Focus</button>
       <button class="cvx" onclick="closeChart()" title="Close">✕</button>
     </div>
     <div class="cvbar">
@@ -42,10 +43,11 @@ function vEl() {
         <button data-t="erase" onclick="vTool('erase')" title="Erase a drawing">⌫</button><button onclick="vClearDraw()" title="Delete all drawings">🗑</button></div>
     </div>
     <div class="cvtv" id="cvtv"><div class="cvtvpos" id="cvtvpos"></div><div class="cvtvw" id="cvtvw"></div></div>
-    <div class="cvbody"><canvas id="cvc"></canvas><div id="cvlw"></div><canvas id="cvlwo"></canvas><div class="cvmsg" id="cvmsg"></div><div class="cvleg" id="cvleg"></div>
+    <div class="cvrow"><div class="cvbody"><canvas id="cvc"></canvas><div id="cvlw"></div><canvas id="cvlwo"></canvas><div class="cvmsg" id="cvmsg"></div><div class="cvleg" id="cvleg"></div>
       <button class="cvgo" id="cvgo" title="Scroll to the latest candle" onclick="vToNow()">»</button>
       <div class="cvzoom"><button title="Zoom out" onclick="vZoom(1.25,1)">−</button><button title="Zoom in" onclick="vZoom(0.8,1)">+</button>
         <button title="Reset view" onclick="vFit()">⟲</button><button class="au" id="cvauto" title="Auto-scale prices" onclick="vAuto()">A</button></div></div>
+      <div class="cvfp" id="cvfp"></div></div>
     <div class="cvf">
       <span class="cvsrc" id="cvsrc"></span><span class="sp"></span>
       <button class="cval" onclick="addAlert(V.coin, V.K.length ? V.K[V.K.length - 1][4] : null)">🔔 Alert</button>
@@ -68,7 +70,8 @@ function openChart(coin) {
   const el = vEl();
   const was = V.open;
   V.open = true; V.coin = coin; V.err = "";
-  el.classList.add("on"); document.body.classList.add("cvopen");
+  el.classList.add("on"); document.body.classList.add("cvopen"); el.classList.toggle("focus", !!V.focus);
+  const fb = document.getElementById("cvfoc"); if (fb) fb.classList.toggle("on", !!V.focus);
   if (!was) { try { history.pushState({ cv: 1 }, ""); } catch (e) {} }
   if (window.S) S.pin = coin;
   if (!was || V.dcoin !== coin) { V.dcoin = coin; V.draw = DRAW[coin] || []; V.dpend = null; vLoadDraw(coin); }
@@ -108,7 +111,7 @@ async function vLoad(reset, quiet) {
     else { V.i0 = Math.max(0, Math.round(tsIndex(V.K, keepT, V_TFSEC[V.tf]))); V.i1 = V.i0 + span; }
     vMsg("");
   } catch (e) { V.err = e.message; if (!quiet) { V.K = []; vMsg(e.message); } }
-  V.loading = false; vChrome(); vDraw(); vTvPos();
+  V.loading = false; vChrome(); vDraw(); vTvPos(); if (window.focusPaint) focusPaint();
 }
 async function vLoadOlder() {
   if (V.loading || !V.older || !V.K.length) return;

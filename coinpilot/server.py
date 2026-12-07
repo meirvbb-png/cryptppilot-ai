@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from .compat import guard_otel
 guard_otel()
-from . import agents as AG, config as C, data as X, review as RV, room as R, store as db, replay as RP, scanner as SC
+from . import agents as AG, config as C, data as X, review as RV, room as R, store as db, replay as RP, scanner as SC, league as LG
 
 log = logging.getLogger("coinpilot")
 STATIC = C.ROOT / "static"
@@ -24,7 +24,7 @@ async def lifespan(app):
         except Exception as e:
             log.warning("autorun: %s", e)
     try:
-        SC.init()
+        SC.init(); LG.init()
     except Exception as e:
         log.warning("scanner init: %s", e)
     task = asyncio.create_task(_loop())
@@ -371,14 +371,14 @@ def health():
         R.account(1); R.portfolios_summary(); checks["room"] = True
     except Exception:
         checks["room"] = False
-    checks["ui"] = all((STATIC / f).exists() for f in ("index.html", "app.js", "v9.js", "v10.js", "v11.js", "v12.js", "viewer.js", "ind.js", "app.css", "lwc.js", "v14.js"))
+    checks["ui"] = all((STATIC / f).exists() for f in ("index.html", "app.js", "v9.js", "v10.js", "v11.js", "v12.js", "viewer.js", "ind.js", "app.css", "lwc.js", "v14.js", "v17.js"))
     ok = all(checks.values())
     guard = []
     try:
         guard = (C.DATA_DIR / "guard.log").read_text().strip().splitlines()[-5:]
     except Exception:
         pass
-    return JSONResponse(dict(ok=ok, checks=checks, version="v16", guard=guard), status_code=200 if ok else 503)
+    return JSONResponse(dict(ok=ok, checks=checks, version="v17", guard=guard), status_code=200 if ok else 503)
 
 
 @app.get("/api/signals")

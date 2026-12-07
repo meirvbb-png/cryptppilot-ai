@@ -565,7 +565,7 @@ html.dark img,html.dark .ic,html.dark .bnav i,html.dark .thm,html.dark .cur svg{
 #cvmode button.on{background:#131722;color:#fff;font-weight:700}
 .cvtv{display:none;flex:1;min-height:0;flex-direction:column}
 #cview.tv .cvtv{display:flex}
-#cview.tv .cvbody,#cview.tv .cvbar,#cview.tv .cvq{display:none}
+#cview.tv .cvbody,#cview.tv .cvrow,#cview.tv .cvbar,#cview.tv .cvq,#cview.tv .cvfoc{display:none}
 .cvtvw{flex:1;min-height:0;position:relative}
 .cvtvhint{position:absolute;left:0;right:0;bottom:8px;text-align:center;font-size:12px;color:#787b86;pointer-events:none}
 .cvtvpos{display:flex;gap:6px;overflow-x:auto;white-space:nowrap;padding:4px 8px;font-size:12px;border-bottom:1px solid var(--line)}
@@ -606,3 +606,49 @@ body[data-screen=scan] .main{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:560px){.grid.g3{grid-template-columns:1fr;grid-auto-rows:300px}.grid.g3 .cell:first-child{grid-column:auto;height:auto}}
 @media (max-width:560px){.gpg{gap:4px;padding:4px 6px}.gpg button{padding:3px 7px;gap:3px;font-size:11px}.gpg button i{display:none}.gpg button span{font-size:10px}}
+/* v17: agents league, agent filter, focus room */
+.agrow{cursor:pointer;border-radius:6px}
+.agrow:hover{background:#f0f3fa}
+.agrow.afon{background:#eef2ff;outline:1px solid #2962ff55}
+.agrow.afoff{opacity:.38}
+.affilt{margin-left:auto;font-size:10.5px;font-weight:400;color:var(--mut)}
+.affilt button{border:1px solid var(--line);background:var(--pane);border-radius:8px;font-size:10px;padding:0 6px;cursor:pointer;color:var(--txt)}
+.sec{display:flex;align-items:center;gap:6px}
+.lgl{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:8px;padding:8px 10px}
+.lgc{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--pane);display:flex;flex-direction:column;gap:5px}
+.lgc.lgcur{border-color:#2962ff;box-shadow:0 0 0 1px #2962ff33}
+.lgh{display:flex;align-items:center;gap:7px;font-size:13px}
+.lgh .d{width:9px;height:9px;border-radius:50%}
+.lgr{font-size:11px;color:var(--mut);font-weight:700;width:14px}
+.lgs{font-size:11px;color:var(--mut)}
+.lgn{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:var(--mut)}
+.lgn b{color:var(--txt)}
+.lgb{display:flex;align-items:center;gap:6px}
+.gpg button.foc{margin-left:auto;border-color:#ff9800aa;color:#e65100}
+.cvfoc{border:1px solid var(--line);background:var(--pane);border-radius:6px;padding:4px 9px;font-size:12px;cursor:pointer;color:var(--txt);margin-right:6px}
+.cvfoc.on{background:#ff9800;border-color:#ff9800;color:#fff}
+.cvrow{flex:1;display:flex;min-height:0}
+.cvrow .cvbody{flex:1;min-width:0}
+.cvfp{display:none;width:300px;flex:none;border-left:1px solid var(--line);overflow-y:auto;font-size:12px;background:var(--pane);padding:0 0 10px}
+#cview.focus .cvfp{display:block}
+.fph{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--pane);z-index:1}
+.fph button{border:0;background:none;cursor:pointer;font-size:14px;color:var(--mut)}
+.fpm{padding:6px 10px;color:var(--mut)}
+.fpv{margin:8px 10px;padding:7px 9px;border-radius:8px;background:#f0f3fa;display:flex;flex-direction:column;gap:3px}
+.fpv.l{background:#08998114}.fpv.s{background:#f2364514}
+.fpv span{font-size:11px;color:var(--mut)}
+.fpr{font-size:11px;color:var(--txt)}
+.fps{padding:8px 10px 3px;font-size:10.5px;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.fpa{display:grid;grid-template-columns:14px 1fr 60px 24px;align-items:center;gap:6px;padding:3px 10px}
+.fpa .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fpa .cf{height:5px;background:#f0f3fa;border-radius:3px;overflow:hidden}.fpa .cf i{display:block;height:100%}
+.fpa .c{font-size:11px;text-align:right}
+.fpa .say{grid-column:2/5;font-size:10.5px;color:var(--mut)}
+.fpt{display:flex;align-items:center;gap:6px;padding:3px 10px}
+.fpt .tag{color:#fff;border-radius:5px;padding:0 5px;font-size:10px;font-weight:700}
+.fpt .tx{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+@media (max-width:700px){
+  .cvrow{flex-direction:column}
+  .cvfp{width:auto;border-left:0;border-top:1px solid var(--line);max-height:42%}
+  .cvfoc{padding:4px 7px}
+}

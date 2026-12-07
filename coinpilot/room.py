@@ -418,12 +418,17 @@ def tick(style=None, now=None):
         return
     now = now or time.time()
     # the main book trades every tick; the strategy books take turns (one per tick) to keep the server light
-    books = [p for p in portfolios() if p["agents"] and p["id"] != 5]     # 5 = the scanner's book, fed by scanner.py
+    books = [p for p in portfolios() if p["agents"] and p["id"] not in (5, 6, 7, 8)]   # 5 = scanner.py, 6-8 = league.py
     others = [p for p in books if p["id"] != 1]
     _last["rr"] = (_last.get("rr", -1) + 1) % max(1, len(others))
     turn = [p for p in books if p["id"] == 1] + (others[_last["rr"]:_last["rr"] + 1] if others else [])
     for book in turn:
         _agents_trade(book["id"], style if book["id"] == 1 and style else pf_style(book["id"]), now)
+    try:
+        from . import league
+        league.trade(now)                                                  # each trading agent's own book
+    except Exception as e:
+        _last["league_err"] = str(e)[:200]
     track(now)
 
 

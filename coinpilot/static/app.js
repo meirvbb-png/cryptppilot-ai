@@ -98,7 +98,7 @@ function skeleton() {
         <div id="reply"></div>
         <div class="sec">⠿ Agents <span class="live" id="nlive">● 6 live</span></div>
         <div id="agents"></div>
-        <div class="sec">Actions on this tab <span class="dot"></span></div>
+        <div class="sec">Actions on this tab <span class="dot"></span><span class="affilt" id="affilt"></span></div>
         <div class="acts" id="acts"></div>
       </div>
       <div class="gfoot">
@@ -285,6 +285,7 @@ function moveCursors(jitterOnly) {
     const [coin, price, fx] = S.tg[ag];
     const p = cellPoint(coin, price, fx + (Math.random() - .5) * 0.08);
     if (!p) { el.style.opacity = 0; return; }                  // working on a chart in the other room
+    if (S.af && S.af !== ag) { el.style.opacity = 0.12; return; }  // agent filter: the others fade out
     if (!s.running) { p.y = (el._y != null ? el._y : p.y); p.x = (el._x != null ? el._x : p.x); }
     el._x = p.x; el._y = p.y;
     el.style.left = p.x + "px"; el.style.top = (p.y + (Math.random() - .5) * 10) + "px";
@@ -354,8 +355,8 @@ function paintStrip() {
     <span>Win rate<b class="num">${a.win != null ? a.win + "%" : "—"}</b></span>
     <span>Fees<b class="num">${usd(t.fees || 0)}</b></span>`;
 }
-const TABS = [["mine", "My Trades"], ["pos", "Positions"], ["ord", "Orders"], ["hist", "Order History"], ["day", "Summary"], ["perf", "Performance"], ["jr", "Trading Journal"], ["bal", "Balance History"], ["sig", "🔭 Signals"], ["ana", "Analysts"], ["rp", "Replay"], ["pr", "Practice"], ["log", "Activity"]];
-const SCREENS = { trade: ["📈", "Trade", []], trades: ["💼", "Trades", ["mine", "pos", "ord", "hist", "pr"]], account: ["💰", "Account", ["day", "perf", "jr", "bal"]], agents: ["🤖", "Agents", ["ana", "rp", "log"]], scan: ["🔭", "Scanner", ["sig"]] };
+const TABS = [["mine", "My Trades"], ["pos", "Positions"], ["ord", "Orders"], ["hist", "Order History"], ["day", "Summary"], ["perf", "Performance"], ["jr", "Trading Journal"], ["bal", "Balance History"], ["sig", "🔭 Signals"], ["lg", "🏆 League"], ["ana", "Analysts"], ["rp", "Replay"], ["pr", "Practice"], ["log", "Activity"]];
+const SCREENS = { trade: ["📈", "Trade", []], trades: ["💼", "Trades", ["mine", "pos", "ord", "hist", "pr"]], account: ["💰", "Account", ["day", "perf", "jr", "bal"]], agents: ["🤖", "Agents", ["lg", "ana", "rp", "log"]], scan: ["🔭", "Scanner", ["sig"]] };
 function screenTabs() { const sc = SCREENS[S.screen]; return sc && sc[2].length ? TABS.filter(t => sc[2].includes(t[0])) : TABS; }
 function agPill(ag) { return `<span class="agp ${ag}" style="background:${COL[ag] || "#787b86"}">${esc(ag)}</span>`; }
 function coinIc(c) { return `<span class="ic" style="background:${COINCOL[c] || "#787b86"}">${esc(c.slice(0, 1))}</span>`; }
@@ -415,6 +416,8 @@ function paintBottom() {
     h = replayView();
   } else if (S.bp === "sig") {
     h = signalsView();
+  } else if (S.bp === "lg") {
+    h = leagueView();
   } else if (S.bp === "pr") {
     h = practiceView();
   } else if (S.bp === "perf") {
@@ -464,12 +467,13 @@ function paintSide() {
   $("#agents").innerHTML = (s.agents || []).map(a => {
     const mine = A.filter(z => z.agent === a.key).length;
     const bars = Array.from({ length: 8 }, (_, i) => 3 + ((mine * 7 + i * 13 + a.key.length * 5) % 8) * (a.live ? 1 : .4));
-    return `<div class="agrow" title="${esc(a.say || a.status || "")}"><span class="d" style="background:${COL[a.key]}"></span><span class="n">${a.key}</span>
+    return `<div class="agrow ${S.af ? (S.af === a.key ? "afon" : "afoff") : ""}" title="${esc(a.say || a.status || "")} · click: show only ${a.key}" onclick="agFilter('${a.key}')"><span class="d" style="background:${COL[a.key]}"></span><span class="n">${a.key}</span>
       <span class="s">${esc(a.en || a.status || "")}</span>
       <span class="bars">${bars.map(b => `<i style="height:${b}px;background:${COL[a.key]}"></i>`).join("")}</span></div>`;
   }).join("");
   // actions: oldest → newest, auto-scroll to the newest like the video
-  const acts = A.slice(0, 24).reverse();
+  const acts = (S.af ? A.filter(z => z.agent === S.af) : A).slice(0, 24).reverse();
+  const af = $("#affilt"); if (af) af.innerHTML = S.af ? `showing only <b style="color:${COL[S.af]}">${S.af}</b> <button onclick="agFilter('')">✕ all</button>` : "";
   const box = $("#acts"), gb = $("#gbody");
   const atBottom = gb.scrollHeight - gb.scrollTop - gb.clientHeight < 40;
   const maxId = A.length ? A[0].id : 0;
@@ -569,7 +573,8 @@ function paintPager(six, s) {
     const n = cs.filter(c => open.has(c.coin)).length;
     return `<button class="${S.gpage === pg ? "on" : ""}" onclick="setGpage(${pg})"><b>${pg ? "② Room 2" : "① Room 1"}</b>${cs.map(c => `<span class="${mine.has(c.coin) ? "me" : open.has(c.coin) ? "in" : ""}">${esc(c.coin)}</span>`).join("")}${n ? `<i>${n} open</i>` : ""}</button>`;
   };
-  el.innerHTML = room(0) + room(1) + (six.length > 3 ? `<button class="all ${S.gpage === 2 ? "on" : ""}" onclick="setGpage(2)">▦ All 6</button>` : "");
+  el.innerHTML = room(0) + room(1) + (six.length > 3 ? `<button class="all ${S.gpage === 2 ? "on" : ""}" onclick="setGpage(2)">▦ All 6</button>` : "")
+    + `<button class="foc" title="One coin, every agent's view of it" onclick="openFocus('${esc(S.pin || (six[0] || {}).coin || "BTC")}')">🎯 Focus ${esc(S.pin || (six[0] || {}).coin || "")}</button>`;
 }
 /* ---------- per-chart timeframe (stays in the small chart) ---------- */
 const CELL_TFS = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
