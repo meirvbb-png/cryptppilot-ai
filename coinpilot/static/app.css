@@ -664,3 +664,13 @@ body[data-screen=scan] .main{grid-template-columns:minmax(0,1fr)}
 .btsp{margin:0 8px;vertical-align:middle}
 .btsp polyline{fill:none;stroke:#2962ff;stroke-width:1.5}
 .btsp .z{stroke:rgba(127,127,127,.35);stroke-dasharray:2 2}
+.optc{margin:8px 10px}
+.opte{font-size:11px;opacity:.6}
+.optv{font-size:12px;margin:6px 0}
+.optv.up{color:#22ab94}
+.optw{overflow-x:auto;margin-top:6px}
+table.optg{border-collapse:collapse;font-size:11px;font-variant-numeric:tabular-nums}
+.optg th,.optg td{padding:3px 7px;text-align:center;border:1px solid rgba(127,127,127,.18)}
+.optg th{font-weight:600;opacity:.75}
+.optg td.use{outline:2px solid #2962ff;outline-offset:-2px;font-weight:700}
+.optg td.dflt{border:1.5px dashed #787b86}

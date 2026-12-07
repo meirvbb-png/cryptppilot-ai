@@ -6,11 +6,12 @@ then manages each trade like the room does: stop first, then target, then expiry
 fees 0.06% per side. Results are in R (1R = what the trade risked).
 
 Order flow / positioning / sentiment / news have no history, so they sit out here — the live books use them.
+Before it, the fair optimizer (optimizer.py, vectorbt) picks the AlphaTrend agent's settings.
 Runs in one background thread, about once a week (and once after a fresh start), results kept in the store.
 """
 import threading, time
 import numpy as np, pandas as pd
-from . import agents as AG, data as X, store as db, league as LG
+from . import agents as AG, alpha as AL, data as X, store as db, league as LG, optimizer as OPT
 
 DAYS, SCALP_DAYS = 90, 45
 EVERY = 7 * 86400
@@ -54,7 +55,36 @@ def panel(fr):
     return dict(d=d, ok=ok, strength=strength, agree=agree, mom=core[2], atr=core[4]["levels"]["atr"])
 
 
+def run_alpha(coin, end):
+    """AlphaTrend agent: its own 1h signal + daily filter, exits exactly like the room (BE at +1R, 72h expiry)."""
+    t0 = end - DAYS * 86400; p = AL.params()
+    h1 = _hist(coin, "1h", t0 - WARM * 3600, end); d1 = _hist(coin, "1d", t0 - WARM * 86400, end)
+    sig = AL.signals(h1, p["period"], p["coeff"]).values
+    dside = AL.daily_side(d1)
+    dt = pd.Series(dside.values, index=d1.ts.values).reindex(h1.ts.values, method="ffill").values
+    hi, lo, cl = h1.high.values, h1.low.values, h1.close.values; a = AL.rma(AL.true_range(h1), 14).values
+    i0 = int(np.searchsorted(h1.ts.values, t0)); rs, pos = [], None
+    for i in range(i0, len(cl)):
+        if pos:
+            d = pos["d"]; ex = None
+            if (d > 0 and lo[i] <= pos["sl"]) or (d < 0 and hi[i] >= pos["sl"]): ex = pos["sl"]
+            elif (d > 0 and hi[i] >= pos["tp"]) or (d < 0 and lo[i] <= pos["tp"]): ex = pos["tp"]
+            elif i - pos["i"] >= AL.EXP_H: ex = cl[i]
+            if ex is not None:
+                rs.append(d * (ex - pos["e"]) / pos["r"] - FEE * (pos["e"] + ex) / pos["r"]); pos = None
+            elif ((hi[i] - pos["e"]) if d > 0 else (pos["e"] - lo[i])) >= pos["r"]:
+                pos["sl"] = pos["e"]
+            continue
+        if not sig[i] or sig[i] != dt[i] or i >= len(cl) - 1:
+            continue
+        d = int(sig[i]); e = cl[i]; r = max(AL.SL_ATR * a[i], 0.004 * e)
+        pos = dict(d=d, e=e, r=r, sl=e - d * r, tp=e + d * AL.TP_R * r, i=i)
+    return dict(rs=[round(x, 3) for x in rs], hold=round((cl[-1] / cl[i0] - 1) * 100, 1), days=DAYS)
+
+
 def run_one(coin, agent, end):
+    if agent == "alpha":
+        return run_alpha(coin, end)
     style = LG.STYLE[agent]; st = AG.STYLES[style]; rule = LG.RULES[agent]
     days = SCALP_DAYS if agent == "scalper" else DAYS
     t0 = end - days * 86400
@@ -142,6 +172,12 @@ def run(coins=None):
         from . import room as R
         coins = (coins or R.watchlist())[:10]
         end = int(time.time()) // 3600 * 3600
+        if OPT.available():                                   # fair optimizer first: it picks AlphaTrend's settings
+            _state["progress"] = "optimizer (vectorbt)"
+            try:
+                OPT.run(coins, _hist); db.put("opt_err", None)
+            except Exception as e:
+                db.put("opt_err", str(e))
         out = dict(t=time.time(), end=end, days=DAYS, scalp_days=SCALP_DAYS, coins=coins, books={}, hold={}, errors=[])
         jobs = [(a, c) for a in LG.RULES for c in coins]
         for k, (agent, coin) in enumerate(jobs):
@@ -159,6 +195,8 @@ def run(coins=None):
             b.update(_stats(b.pop("rs")))
             b["up"] = sum(1 for c in b["coins"].values() if c["sum"] > 0)
             b["rule"] = LG.RULES[agent].get("say", "")
+            if agent == "alpha":
+                b["params"] = AL.params()
         out["took"] = round(time.time() - _state["started"])
         db.put("bt_last", out)
         hist = db.get("bt_hist", []) or []
@@ -185,4 +223,4 @@ def start():
 
 def status():
     return dict(running=_state["running"], progress=_state["progress"], started=_state["started"],
-                last=db.get("bt_last"), hist=db.get("bt_hist", []) or [], every_days=EVERY // 86400)
+                last=db.get("bt_last"), opt=OPT.status(), opt_err=db.get("opt_err"), hist=db.get("bt_hist", []) or [], every_days=EVERY // 86400)

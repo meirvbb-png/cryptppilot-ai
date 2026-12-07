@@ -7,7 +7,7 @@ const LS = { get(k, d) { try { const v = localStorage.getItem("cp_" + k); return
 const S = { gpage: LS.get("gpage", 0), otype: LS.get("otype", "market"), trail: LS.get("trail", false), drag: null, stats: null, jr: null, ctf: LS.get("ctf", {}), cv: {}, cells: {}, amount: LS.get("amount9", 10), lev: LS.get("lev", 5), pf: LS.get("pf", 1), amode: LS.get("amode", "usd"), risk: LS.get("risk", 1),
   screen: LS.get("screen", window.innerWidth <= 900 ? "trade" : "all"), pin: null, snap: null, style: "day", bp: "mine", busy: {}, upHist: {}, eqHist: [], seen: 0, cur: {}, reply: null, sel: null };
 const AG = ["entry", "scalper", "hedge", "risk", "exit", "news"];
-const COL = { scanner: "#e91e63", coach: "#0ea5e9", you: "#131722", entry: "#22ab94", scalper: "#d500f9", hedge: "#7c4dff", risk: "#ff6d00", exit: "#00c853", news: "#ffd600" };
+const COL = { scanner: "#e91e63", coach: "#0ea5e9", you: "#131722", entry: "#22ab94", scalper: "#d500f9", hedge: "#7c4dff", alpha: "#00b8d4", risk: "#ff6d00", exit: "#00c853", news: "#ffd600" };
 const STYLES = [["scalp", "scalp"], ["day", "day"], ["swing", "swing"]];
 const COINCOL = { BTC: "#f7931a", ETH: "#627eea", SOL: "#9945ff", XRP: "#23292f", DOGE: "#c2a633", PEPE: "#4c9a2a", BNB: "#f3ba2f", ADA: "#0033ad" };
 

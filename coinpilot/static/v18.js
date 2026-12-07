@@ -1,5 +1,5 @@
 /* CoinPilot v18 — 🧪 Backtest screen: the league agents replayed on the last 90 days, refreshed weekly by the server. */
-const BT_NAME = { entry: ["🎯", "סוכן הכניסות"], scalper: ["⚡", "הסקאלפר"], hedge: ["🛡️", "סוכן הגידור"] };
+const BT_NAME = { entry: ["🎯", "סוכן הכניסות"], scalper: ["⚡", "הסקאלפר"], hedge: ["🛡️", "סוכן הגידור"], alpha: ["📐", "AlphaTrend"] };
 
 async function loadBt() {
   if (S.btBusy) return; S.btBusy = true;
@@ -35,7 +35,7 @@ function btView() {
   h += `<div class="btbar" dir="rtl">${b.running ? `<span class="btrun">⏳ בדיקה רצה… ${esc(b.progress || "")}</span>`
     : `<span>${L ? `עודכן ${btAgo(L.t)} · ${L.coins.length} מטבעות · ${Math.round((L.took || 0) / 60)} דק׳ ריצה` : "עוד לא רצה בדיקה"}</span>
        <span class="sp"></span><button class="ap" onclick="btRun()">▶ הרץ עכשיו</button>`}</div>`;
-  if (!L) return h;
+  if (!L) return h + optView(b);
   const books = Object.entries(L.books).sort((x, y) => y[1].sum - x[1].sum);
   h += `<div class="lgl">` + books.map(([k, s], i) => {
     const [em, he] = BT_NAME[k] || ["•", k], up = s.sum >= 0, col = COL[k] || "#2962ff", n = Object.keys(s.coins).length;
@@ -50,9 +50,33 @@ function btView() {
         <span>Max DD <b>${s.dd}</b></span><span>Coins + <b>${s.up}/${n}</b></span></div>
       <div class="btcs">${coins}</div></div>`;
   }).join("") + `</div>`;
+  h += optView(b);
   const hold = Object.entries(L.hold || {});
   if (hold.length) h += `<div class="emptyrow" dir="rtl" style="padding:6px 10px">להשוואה, קנייה והחזקה באותה תקופה: ${hold.map(([c, v]) =>
     `<span class="num ${v >= 0 ? "up" : "dn"}">${esc(c)} ${v >= 0 ? "+" : ""}${v}%</span>`).join(" · ")}</div>`;
   if (L.errors && L.errors.length) h += `<div class="emptyrow" style="opacity:.7">Skipped: ${L.errors.map(esc).join(" · ")}</div>`;
   return h;
+}
+
+/* ---------- fair optimizer (vectorbt) card ---------- */
+function optView(b) {
+  const o = b.opt || {}, L = o.last;
+  if (!o.available) return `<div class="emptyrow" dir="rtl">🔧 האופטימייזר ההוגן לא זמין בשרת הזה (חסרה הספרייה vectorbt) · AlphaTrend רץ עם הגדרות ברירת המחדל.</div>`;
+  if (!L) return `<div class="emptyrow" dir="rtl">🔧 האופטימייזר ההוגן ירוץ יחד עם הבדיקה השבועית${b.opt_err ? ` · שגיאה אחרונה: ${esc(b.opt_err)}` : ""}.</div>`;
+  const P = [...new Set(L.grid.map(g => g.period))].sort((x, y) => x - y), K = [...new Set(L.grid.map(g => g.coeff))].sort((x, y) => x - y);
+  const cell = (p, k) => L.grid.find(g => g.period === p && g.coeff === k);
+  const mx = Math.max(1, ...L.grid.map(g => Math.abs(g.test)));
+  const tag = (p, k) => (L.use.period === p && L.use.coeff === k ? "use" : "") + (L.default.period === p && L.default.coeff === k ? " dflt" : "");
+  const tbl = `<table class="optg"><tr><th>תקופה \\ מכפיל</th>${K.map(k => `<th>${k}</th>`).join("")}</tr>` + P.map(p => `<tr><th>${p}</th>${K.map(k => {
+    const g = cell(p, k), a = Math.min(0.55, Math.abs(g.test) / mx * 0.55);
+    return `<td class="${tag(p, k)}" style="background:${g.test >= 0 ? `rgba(34,171,148,${a})` : `rgba(242,54,69,${a})`}" title="לימוד ${g.train}% · בדיקה ${g.test}%">${g.test >= 0 ? "+" : ""}${g.test}</td>`;
+  }).join("")}</tr>`).join("") + `</table>`;
+  const d = t => new Date(t * 1000).toLocaleDateString("he-IL", { day: "numeric", month: "numeric" });
+  return `<div class="lgc optc" dir="rtl"><div class="lgh"><b>🔧 אופטימייזר הוגן · AlphaTrend</b><span class="sp"></span><span class="opte">${esc(L.engine)}</span></div>
+    <div class="lgs">לומד על ${d(L.train[0])}–${d(L.train[1])}, בודק על ${d(L.test[0])}–${d(L.test[1])} (תקופה שהוא לא ראה). ${L.coins.length} מטבעות, ${L.grid.length} הגדרות.</div>
+    <div class="optv ${L.adopted ? "up" : ""}">${L.adopted ? "✅" : "↩️"} ${esc(L.why)} · <b>בשימוש: תקופה ${L.use.period}, מכפיל ${L.use.coeff}</b></div>
+    <div class="lgn"><span>הכי טוב בלימוד <b>${L.best.period}/${L.best.coeff}</b></span><span>לימוד <b class="num">${L.best.train}%</b></span>
+      <span>בדיקה <b class="num ${L.best.test >= 0 ? "up" : "dn"}">${L.best.test}%</b></span><span>ברירת מחדל בבדיקה <b class="num">${L.default.test}%</b></span></div>
+    <div class="optw">${tbl}</div>
+    <div class="btnote">המספרים בטבלה: תשואה ממוצעת למטבע <b>בתקופת הבדיקה</b>. מסגרת עבה = ההגדרה שבשימוש, מקווקו = ברירת המחדל. vectorbt משמש לדירוג בלבד, והבדיקה השבועית מעל מודדת את ההגדרה עם הכללים המדויקים של החדר.</div></div>`;
 }

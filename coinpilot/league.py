@@ -5,11 +5,13 @@ The team book (1) keeps trading as before; these books run next to it with the s
   6 · entry    the analyst panel's agreed setups, day style, only with the daily trend and 4 of 5 technical analysts
   7 · scalper  scalp style, only with strong momentum in the same direction and the daily trend
   8 · hedge    swing style, only trades that go against the team book's net direction (diversifies it)
+  9 · alpha    the TradingView AlphaTrend strategy on 1h bars, with the daily-trend filter (see alpha.py)
 """
 import time
-from . import agents as AG, data as X, room as R, store as db
+from . import agents as AG, alpha as AL, data as X, room as R, store as db
 
-BOOKS = {6: ("entry", "day", "🎯 entry"), 7: ("scalper", "scalp", "⚡ scalper"), 8: ("hedge", "swing", "🛡️ hedge")}
+BOOKS = {6: ("entry", "day", "🎯 entry"), 7: ("scalper", "scalp", "⚡ scalper"), 8: ("hedge", "swing", "🛡️ hedge"),
+         9: ("alpha", "day", "📐 AlphaTrend")}
 STYLE = {a: st for a, st, _ in BOOKS.values()}
 # Entry rules, shared with the weekly backtest (backtest.py) so what is tested is what trades.
 # min_str: panel strength 0..1 · min_agree: analysts on the same side · trend_tf: higher-timeframe trend must agree
@@ -19,7 +21,10 @@ RULES = {
     # scalper 2×45d: −7R / +41R → with the daily trend: +45R / +62R (a 4h trend filter made it worse)
     "scalper": dict(min_mom=70, trend_tf="1d", say="עסקאות קצרות · מומנטום חזק באותו כיוון · רק עם המגמה היומית"),
     "hedge": dict(flat_str=55, say="מסחר ארוך · רק נגד הכיוון של תיק הצוות (ביטוח)"),
+    # community strategy (TradingView AlphaTrend), own signal on 1h + the daily filter; settings from the fair optimizer
+    "alpha": dict(say="אסטרטגיית AlphaTrend מ-TradingView · נר שעה · רק עם המגמה היומית"),
 }
+_alpha_bar = {}
 
 
 def init():
@@ -81,6 +86,15 @@ def trade(now=None):
             continue
         for coin in R.watchlist():
             if db.q("SELECT 1 FROM positions WHERE coin=? AND status IN ('open','pending') AND COALESCE(opened_by,'')!='you' AND pf=?", (coin, pf)):
+                continue
+            if agent == "alpha":
+                try:
+                    v = AL.verdict(coin)
+                except Exception:
+                    continue
+                if v.get("action") == "trade" and _alpha_bar.get(coin) != v["bar"]:
+                    _alpha_bar[coin] = v["bar"]                  # one entry per signal bar
+                    R.open_position(coin, v, agent, now, pf)
                 continue
             v = R._verdict(coin, style)
             if _wants(agent, v, net):
