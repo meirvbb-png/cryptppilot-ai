@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from coinpilot import data as X
 from . import methods as M, db
 
-STABLE = {"USDC", "FDUSD", "TUSD", "USDE", "DAI", "BUSD", "USDD", "PYUSD", "USD1", "XAUT", "PAXG"}
+STABLE = {"USDC", "FDUSD", "TUSD", "USDE", "DAI", "BUSD", "USDD", "PYUSD", "USD1", "XAUT", "PAXG", "XAU", "XAG", "SILVER", "GOLD", "OIL", "WTI", "BRENT", "NATGAS", "COPPER"}
 _state = {"ts": 0, "board": [], "deep": {}}
 _crypto = {"ts": 0, "set": None}
 
