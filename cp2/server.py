@@ -62,7 +62,7 @@ def _local(r):
 @app.middleware("http")
 async def auth(request: Request, call_next):
     p = request.url.path
-    if p.startswith("/api") and p != "/api/ping":
+    if p.startswith("/api") and p not in ("/api/ping", "/api/health"):
         tok = request.headers.get("x-token") or request.cookies.get("cptoken") or request.query_params.get("token") or ""
         if not (_local(request) or hmac.compare_digest(tok, C.TOKEN)):
             return JSONResponse({"error": "צריך קוד גישה"}, status_code=401)
@@ -95,6 +95,12 @@ def manifest():
 @app.get("/api/ping")
 def ping():
     return dict(ok=True, version=VERSION)
+
+
+@app.get("/api/health")
+def health():
+    """For the release guard on the server (deploy/ample/cp-guard.sh): healthy once the loop is scanning."""
+    return dict(ok=True, version=VERSION, scanned=bool(S._state["ts"]))
 
 
 @app.get("/api/home")
