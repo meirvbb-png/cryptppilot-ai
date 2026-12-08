@@ -4,7 +4,9 @@ from coinpilot import config as C
 
 DB = C.DATA_DIR / "cp2.db"
 _lock = threading.RLock()
-_con = sqlite3.connect(str(DB), check_same_thread=False)
+# the data dir (/var/lib/coinpilot on the server) already survives deploys and reboots — the same place the old app used
+_open = sqlite3.connect
+_con = _open(str(DB), check_same_thread=False)
 _con.row_factory = sqlite3.Row
 _con.executescript("""
 CREATE TABLE IF NOT EXISTS trades(
