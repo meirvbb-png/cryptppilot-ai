@@ -12,7 +12,7 @@ from . import config as C, data as X, store as db, book as B, pilot as P, backte
 log = logging.getLogger("coinpilot")
 STATIC = C.ROOT / "static"
 TICK_SECONDS = 20
-VERSION = "v26"
+VERSION = "v27"
 _BOOT = time.time()
 
 

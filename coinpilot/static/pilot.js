@@ -267,3 +267,48 @@ paintDesk(); loadDesk(); setInterval(loadDesk, 30000);
 setInterval(refresh, 15000);
 setInterval(() => loadView(true), 60000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
+
+/* ---------- 🧪 simulation lab (lab.json, built offline by coinpilot/lab.py) ---------- */
+function labHist(h, mark, unit = "R") {
+  const c = h.counts, e = h.edges, mx = Math.max(...c, 1), W = 300, H = 70;
+  const lo = Math.min(e[0], mark ?? e[0]), hi = Math.max(e[e.length - 1], mark ?? e[0]), pad = (hi - lo) * .02;
+  const x = v => Math.max(1, Math.min(W - 1, (v - lo + pad) / (hi - lo + 2 * pad) * W));
+  let bars = c.map((n, i) => { const mid = (e[i] + e[i + 1]) / 2, hh = n / mx * (H - 4), x0 = x(e[i]), x1 = x(e[i + 1]);
+    return `<rect x="${(x0 + .6).toFixed(1)}" y="${(H - hh).toFixed(1)}" width="${Math.max(.5, x1 - x0 - 1.2).toFixed(1)}" height="${hh.toFixed(1)}" rx="1.5" fill="${mid >= 0 ? "var(--up)" : "var(--dn)"}" opacity=".55"/>`; }).join("");
+  const z = lo < 0 && hi > 0 ? `<line x1="${x(0)}" x2="${x(0)}" y1="0" y2="${H}" stroke="var(--mut)" stroke-dasharray="2 3"/>` : "";
+  const m = mark == null ? "" : `<line x1="${x(mark)}" x2="${x(mark)}" y1="0" y2="${H}" stroke="var(--acc)" stroke-width="2.5"/>`;
+  return `<svg class="lhist" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="התפלגות">${bars}${z}${m}</svg>
+    <div class="lax"><span>${sg(lo, 0)}${unit}</span><span>${sg(hi, 0)}${unit}</span></div>`;
+}
+function labTest(icon, title, ok, line, body) {
+  return `<div class="ltest ${ok === true ? "pass" : ok === false ? "fail" : "warn"}"><div class="lth"><b>${icon} ${title}</b><span class="lv">${ok === true ? "✓ עבר" : ok === false ? "✗ נכשל" : "⚠️ גבולי"}</span></div>
+    <div class="ll">${line}</div>${body || ""}</div>`;
+}
+async function loadLab() {
+  let L; try { L = await (await fetch("/static/lab.json?v=" + Math.floor(Date.now() / 3.6e6))).json(); } catch (e) { $("lab").innerHTML = ""; return; }
+  const r = L.real, mc = L.mc, mk = L.monkey, w = L.worlds, c2 = L.costs.find(x => x.x === 2), c3 = L.costs.find(x => x.x === 3), q = L.q90;
+  const d = t => new Date(t * 1000).toLocaleDateString("he-IL", { day: "numeric", month: "short" });
+  const tests = [
+    labTest("🎲", "מזל או שיטה?", mc.p_profit >= 95,
+      `ערבבתי את ${r.n.toLocaleString()} העסקאות האמיתיות של השנה ל-${mc.n.toLocaleString()} שנים מדומות. <b>${mc.p_profit}%</b> מהן הסתיימו ברווח. שנה גרועה (5%): <b>${sg(mc.p5, 0)}R</b> · רגילה: <b>${sg(mc.p50, 0)}R</b>.${r.dd > mc.dd95 ? ` <br>⚠️ הירידה האמיתית השנה (<b>${r.dd}R</b>) הייתה עמוקה מ-95% מהשנים המעורבבות (${mc.dd95}R) — ההפסדים שלו מגיעים ברצף, לא מפוזרים.` : ""}`,
+      labHist(mc.hist, r.sum)),
+    labTest("🐒", `${mk.n.toLocaleString()} בוטים אקראיים`, mk.beat >= 95,
+      `אותם מטבעות, אותו סטופ/יעד, אותו מספר כניסות — רק הכניסה אקראית. הבוט שלנו (<b>${sg(r.sum, 0)}R</b>) ניצח <b>${mk.beat}%</b> מהם.
+       בוט שבוחר כיוון באקראי: חציון <b>${sg(mk.med_random, 0)}R</b> · בוט שרק הולך עם המגמה היומית: <b>${sg(mk.med_trend, 0)}R</b>.`,
+      labHist(mk.hist, r.sum)),
+    labTest("🌍", `${w.n} שווקים מדומים`, w.p_profit >= 70 ? true : w.p_profit >= 45 ? null : false,
+      `חתכתי את השוק האמיתי לבלוקים של 3 ימים וערבבתי — אותן תנודות, בלי המגמות הארוכות שהיו השנה. רווח ב-<b>${w.p_profit}%</b> מהעולמות · חציון <b>${sg(w.p50, 0)}R</b>.`,
+      labHist(w.hist, r.sum)),
+    labTest("💸", "עמלות גבוהות יותר", c2.sum > 0 ? true : c2.sum > -20 ? null : false,
+      `עמלות רגילות: <b>${sg(r.sum, 0)}R</b> · כפול: <b>${sg(c2.sum, 0)}R</b> · פי 3: <b>${sg(c3.sum, 0)}R</b>.`),
+    labTest("📅", "התקופה הכי גרועה", q.p_pos >= 75 ? true : null,
+      `90 הימים הגרועים בשנה (מ-${d(q.worst_t)}): <b>${sg(q.worst, 0)}R</b>. הכי טובים: <b>${sg(q.best, 0)}R</b>. ${q.p_pos}% מחלונות ה-90 יום היו ברווח.`),
+  ];
+  const pass = tests.filter(t => t.includes("ltest pass")).length;
+  $("lab").innerHTML = `<h3>🧪 מעבדת סימולציה<span class="sp"></span><small>${L.days} ימים · ${L.coins.length} מטבעות · נבדק ${ago(L.t)}</small></h3>
+    <p class="lsum">הבוט נבדק מול אלפי שנים, בוטים ושווקים מדומים לפני שסומכים עליו. <b>${pass}/${tests.length}</b> בדיקות עברו.
+    <span class="mut">הקו הכחול בכל גרף = התוצאה האמיתית של הבוט.</span></p>${tests.join("")}
+    <div class="note">R = כמה פעמים הסיכון. בסיכון של 2% מהתיק, 1R ≈ $20 על $1,000. סימולציה היא לא הבטחה — היא מראה איפה הבוט חזק ואיפה הוא שביר.</div>`;
+}
+loadLab();
