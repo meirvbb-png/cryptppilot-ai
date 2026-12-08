@@ -57,7 +57,10 @@ def _llm(messages, max_tokens=500):
 SYSTEM = ("אתה הסוכן של CoinPilot — עוזר מסחר בקריפטו. ענה בעברית פשוטה וקצרה (עד 6 שורות), בלי ז'רגון. "
           "התבסס רק על הנתונים שקיבלת ב-JSON; אם חסר מידע — תגיד. כל המסחר באפליקציה הוא דמו. "
           "אל תבטיח רווח. כשאתה ממליץ על עסקה — תן כיוון, כניסה, סטופ, יעד ומינוף מהתוכנית שבנתונים, "
-          "וציין אם זה לפי השיטה המוכחת (סווינג) או הניסיונית (מהיר). אם הבדיקה אומרת 'לא כדאי' — הסבר למה.")
+          "ה-plan של כל מטבע הוא תמיד של השיטה המהירה הניסיונית (1:2/1:3, לא מוכחת) — אמור את זה. "
+          "השיטה המוכחת היחידה היא בוט הסווינג (פריצת שיא/שפל 30 יום); הוא פותח עסקאות רק כשיש איתות. "
+          "verdict 'במעקב' = עוד לא נכנסים. אם 'לא כדאי' — הסבר למה. "
+          "כתוב טקסט רגיל בלי markdown ובלי כוכביות, ואל תכתוב מונחים טכניים כמו side או tp2 — כתוב לונג/שורט, סטופ, יעד.")
 
 
 def _mentioned(q):
@@ -83,6 +86,7 @@ def ask(q, hist=None):
     try:
         a = _llm(msgs)
         if a:
+            a = a.replace("**", "").replace("__", "")
             return dict(answer=a, src="llm", coins=coins)
     except Exception as e:
         db.event("info", "", f"הסוכן: שירות ה-AI לא ענה ({type(e).__name__}) — עונה לפי הכללים")
@@ -92,7 +96,15 @@ def ask(q, hist=None):
 def _slim(d):
     if not d:
         return None
-    return {k: d.get(k) for k in ("coin", "close", "chg24", "rsi", "vol_x", "dtrend", "verdict", "why", "plan")}
+    out = {k: d.get(k) for k in ("coin", "chg24", "rsi", "vol_x", "verdict", "why")}
+    out["price"] = d.get("live") or d.get("close")
+    out["daily_trend"] = "עולה" if d.get("dtrend", 0) > 0 else "יורדת"
+    p = d.get("plan") or {}
+    if p:
+        out["quick_plan_experimental"] = dict(direction="לונג" if p["side"] > 0 else "שורט", entry=round(p["entry"], 8),
+                                              stop=round(p["sl"], 8), target_1to2=round(p["tp2"], 8), target_1to3=round(p["tp3"], 8),
+                                              max_leverage=p["lev_max"])
+    return out
 
 
 def _rules(q, coins, ctx):
