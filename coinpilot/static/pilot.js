@@ -306,9 +306,22 @@ async function loadLab() {
       `90 הימים הגרועים בשנה (מ-${d(q.worst_t)}): <b>${sg(q.worst, 0)}R</b>. הכי טובים: <b>${sg(q.best, 0)}R</b>. ${q.p_pos}% מחלונות ה-90 יום היו ברווח.`),
   ];
   const pass = tests.filter(t => t.includes("ltest pass")).length;
+  let cmp = "";
+  if (L.before) {
+    const B = L.before, c2b = B.costs.find(x => x.x === 2), row = (k, b, a, good) => `<tr><td>${k}</td><td class="num">${b}</td><td class="num ${good ? "up" : ""}"><b>${a}</b></td></tr>`;
+    cmp = `<div class="lcmp"><b>🔧 מה שינינו: ${esc(L.change || "")}</b>
+      <table><tr><th></th><th>לפני</th><th>אחרי</th></tr>
+      ${row("רווח בשנה", sg(B.real.sum, 0) + "R", sg(r.sum, 0) + "R", r.sum > B.real.sum)}
+      ${row("ירידה מקסימלית", B.real.dd + "R", r.dd + "R", r.dd < B.real.dd)}
+      ${row("עסקאות", B.real.n, r.n, false)}
+      ${row("עם עמלות כפולות", sg(c2b.sum, 0) + "R", sg(c2.sum, 0) + "R", c2.sum > c2b.sum)}
+      ${row("שווקים מדומים ברווח", B.worlds.p_profit + "%", w.p_profit + "%", w.p_profit > B.worlds.p_profit)}
+      ${row("שנים מעורבבות ברווח", B.mc.p_profit + "%", mc.p_profit + "%", mc.p_profit > B.mc.p_profit)}</table>
+      <div class="mut small2">השינוי נבחר על השנה הקודמת (2024-25) ואושר על השנה האחרונה שהוא לא ראה.</div></div>`;
+  }
   $("lab").innerHTML = `<h3>🧪 מעבדת סימולציה<span class="sp"></span><small>${L.days} ימים · ${L.coins.length} מטבעות · נבדק ${ago(L.t)}</small></h3>
     <p class="lsum">הבוט נבדק מול אלפי שנים, בוטים ושווקים מדומים לפני שסומכים עליו. <b>${pass}/${tests.length}</b> בדיקות עברו.
-    <span class="mut">הקו הכחול בכל גרף = התוצאה האמיתית של הבוט.</span></p>${tests.join("")}
+    <span class="mut">הקו הכחול בכל גרף = התוצאה האמיתית של הבוט.</span></p>${cmp}${tests.join("")}
     <div class="note">R = כמה פעמים הסיכון. בסיכון של 2% מהתיק, 1R ≈ $20 על $1,000. סימולציה היא לא הבטחה — היא מראה איפה הבוט חזק ואיפה הוא שביר.</div>`;
 }
 loadLab();
