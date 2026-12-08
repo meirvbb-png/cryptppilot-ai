@@ -12,7 +12,7 @@ from . import config as C, data as X, store as db, book as B, pilot as P, backte
 log = logging.getLogger("coinpilot")
 STATIC = C.ROOT / "static"
 TICK_SECONDS = 20
-VERSION = "v25"
+VERSION = "v26"
 _BOOT = time.time()
 
 
@@ -118,6 +118,31 @@ async def candles(coin: str, tf: str = "1h", end: int = 0, bars: int = 500):
     if not c.isalnum() or len(c) > 15 or tf not in P.TFMAP:
         raise HTTPException(400, "בקשה לא תקינה")
     return await asyncio.to_thread(P.candles, c, tf, max(0, end), max(50, min(1000, bars)))
+
+
+@app.get("/api/desk")
+async def desk(coin: str = ""):
+    from . import desk as D
+    c = X.norm(coin) if coin else ""
+    coins = list(P.COINS) + ([c] if c and c.isalnum() and c not in P.COINS and len(c) <= 15 else [])
+    return dict(board=await asyncio.to_thread(D.board, coins, P.levels()), cfg=D.cfg())
+
+
+@app.post("/api/desk/cfg")
+async def desk_cfg(request: Request):
+    from . import desk as D
+    body = await request.json()
+    return D.set_cfg({k: body.get(k) for k in D.DEFAULT})
+
+
+@app.post("/api/desk/open/{coin}")
+async def desk_open(coin: str):
+    from . import desk as D
+    try:
+        pid = await asyncio.to_thread(D.open_demo, X.norm(coin), P.levels().get(X.norm(coin)))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return dict(ok=True, id=pid)
 
 
 @app.get("/api/signals")

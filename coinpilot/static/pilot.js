@@ -1,4 +1,4 @@
-/* CoinPilot v25 — one agent, one chart (+ full TradingView, + signals feed). The agent picks the coin, explains what it thinks, draws it, trades it. */
+/* CoinPilot v26 — one agent, one chart (+ full TradingView, + signals feed). The agent picks the coin, explains what it thinks, draws it, trades it. */
 const S = { st: null, view: null, tf: "1h", coin: null, tab: "open", chart: null, series: {}, lines: [], plines: [], markers: null, lastView: 0, mode: "agent", sig: null, sigF: "all", tvKey: "" };
 try { S.mode = localStorage.getItem("cp-mode") || "agent"; } catch (e) {}
 const $ = id => document.getElementById(id);
@@ -64,7 +64,7 @@ async function drawTV() {
   try { await tvLoad(); } catch (e) { $("tv").innerHTML = `<div class="empty">לא הצלחתי לטעון את TradingView. בדוק חיבור לאינטרנט.</div>`; return; }
   $("tv").innerHTML = "";
   new TradingView.widget({
-    container_id: "tv", autosize: true, symbol: `BINANCE:${coin}USDT`, interval: { "1h": "60", "4h": "240", "1d": "D" }[S.tf],
+    container_id: "tv", autosize: true, symbol: `BINANCE:${coin}USDT`, interval: { "1m": "1", "3m": "3", "5m": "5", "15m": "15", "30m": "30", "1h": "60", "2h": "120", "4h": "240", "6h": "360", "12h": "720", "1d": "D", "3d": "3D", "1w": "W", "1M": "M" }[S.tf] || "60",
     timezone: "Asia/Jerusalem", theme: dark ? "dark" : "light", style: "1", locale: "he_IL", allow_symbol_change: true,
     hide_side_toolbar: false, withdateranges: true, details: false, studies: ["STD;EMA", "STD;RSI"],
   });
@@ -72,7 +72,7 @@ async function drawTV() {
 function setMode(m) {
   S.mode = m; try { localStorage.setItem("cp-mode", m); } catch (e) {}
   document.querySelectorAll("#mode button").forEach(b => b.classList.toggle("on", b.dataset.m === m));
-  $("chart").hidden = m === "tv"; $("legend").hidden = m === "tv"; $("ptools").hidden = m === "tv"; $("tv").hidden = m !== "tv";
+  $("cbody").hidden = m === "tv"; $("legend").hidden = m === "tv"; $("tv").hidden = m !== "tv";
   if (m === "tv") drawTV();
 }
 
@@ -103,6 +103,57 @@ function paintSignals() {
     <div class="tabs"><button class="${S.sigF === "all" ? "on" : ""}" onclick="S.sigF='all';paintSignals()">הכל</button><button class="${S.sigF === "live" ? "on" : ""}" onclick="S.sigF='live';paintSignals()">פעילים (${st.live})</button><button class="${S.sigF === "coin" ? "on" : ""}" onclick="S.sigF='coin';paintSignals()">המטבע בגרף</button></div>
     <div class="sigs">${L.length ? L.map(row).join("") : `<div class="empty">אין איתותים כאן כרגע.</div>`}</div>
     <div class="sub" style="margin-top:8px">R = כמה פעמים הסיכון. ‎+2.5R = הרווחת פי 2.5 ממה שסיכנת. ‎−1R = הפסדת את הסיכון. כל האיתותים לפי אותם כללים שהסוכן סוחר בהם.</div>`;
+}
+
+/* ---------- day-trade desk (the trader-entry / trader-exit / trader-risk skills, on crypto) ---------- */
+const DST = { triggered: ["⚡ טריגר", "live"], waiting: ["⏳ מחכה", "flat"], forming: ["🧱 טווח נבנה", "flat"], expired: ["⌛ אין טריגר", "flat"], closed: ["🌙 הסשן נגמר", "flat"], nodata: ["— אין נתונים", "flat"] };
+const DRES = { target: ["✓ יעד", "win"], stop: ["✗ סטופ", "loss"], flat: ["⏹ יצא בסוף הסשן", "flat"], live: ["● פתוח", "live"] };
+async function loadDesk() {
+  const c = S.coin || (S.st && S.st.focus) || "";
+  try { PRO.desk = await api(`/api/desk?coin=${encodeURIComponent(c)}`); paintDesk(); if (S.view && (TFSEC[S.tf] || 3600) <= 3600) drawView(); } catch (e) {}
+}
+function paintDesk() {
+  const D = PRO.desk; if (!D) { $("desk").innerHTML = `<h3>⏱️ שולחן דיי-טרייד</h3><div class="empty">טוען…</div>`; return; }
+  const cur = S.coin || (S.st && S.st.focus), d = D.board.find(b => b.coin === cur) || D.board[0], c = D.cfg;
+  const p = d.plan, g = d.risk;
+  const res = p ? (DRES[p.result] || DRES.live) : null;
+  const plan = p ? `<div class="dplan"><div class="h"><span class="tag ${p.side > 0 ? "l" : "s"}">${p.side > 0 ? "לונג" : "שורט"}</span><b>טריגר ${esc(p.t_hm)}</b>
+      <span class="mut">נפח ×${p.vx}</span><span class="sp"></span>${res ? `<span class="st ${res[1]}">${res[0]} ${p.r_now != null ? sg(p.r_now, 1) + "R" : ""}</span>` : ""}</div>
+      <div class="lv"><span>כניסה <b class="num">${px(p.entry)}</b></span><span>סטופ <b class="num">${px(p.sl)}</b></span><span>יעד <b class="num">${px(p.tp)}</b></span><span>סיכון ליחידה <b class="num">${px(p.risk)}</b></span></div>
+      ${g ? `<div class="gate ${g.ok ? "pass" : "block"}"><b>${g.ok ? "PASS ✓" : "BLOCK ✗"}</b> מנהל הסיכונים · גודל ${g.qty.toPrecision(4)} (${usd(g.notional)}) · הפסד בסטופ ${usd(g.loss)} · סיכוי:סיכון ${g.rr.toFixed(2)} · היום ${g.trades}/${c.max_trades} עסקאות, ${usd(g.used)}/${usd(c.daily_loss)}
+        ${g.why.map(w => `<div>• ${esc(w)}</div>`).join("")}${g.warn.map(w => `<div class="mut">⚠️ ${esc(w)}</div>`).join("")}</div>
+        ${g.ok && d.status === "triggered" ? `<button class="go" onclick="deskOpen('${d.coin}')">פתח בדמו לפי התוכנית</button>` : ""}` : ""}</div>` : "";
+  const row = b => { const s = DST[b.status] || DST.nodata, r = b.plan ? DRES[b.plan.result] : null;
+    const dist = b.status === "waiting" ? Math.min(...[b.dist_up, b.dist_dn].filter(x => x != null)).toFixed(2) + "%" : "";
+    return `<button class="drow ${b.coin === cur ? "cur" : ""}" onclick="pick('${b.coin}');setTF('5m')"><b>${b.coin}</b>
+      ${b.plan ? `<span class="tag ${b.plan.side > 0 ? "l" : "s"}">${b.plan.side > 0 ? "▲" : "▼"} ${esc(b.plan.t_hm)}</span>` : ""}<span class="sp"></span>
+      ${r ? `<span class="st ${r[1]}">${r[0]} ${b.plan.r_now != null ? sg(b.plan.r_now, 1) + "R" : ""}</span>` : `<span class="st ${s[1]}">${s[0]} ${dist}</span>`}</button>`; };
+  const sel = (k, opts) => `<select data-k="${k}">${opts.map(([v, n]) => `<option value="${v}" ${String(c[k]) === String(v) ? "selected" : ""}>${n}</option>`).join("")}</select>`;
+  const num = (k, step) => `<input data-k="${k}" type="number" inputmode="decimal" step="${step}" value="${c[k]}">`;
+  $("desk").innerHTML = `<h3>⏱️ שולחן דיי-טרייד<span class="sp"></span><small>Entry Timer · Exit Planner · Risk Manager</small></h3>
+    <div class="dsess">סשן: פתיחה <b>${esc(d.open_hm)}</b> · טווח עד <b>${esc(d.or_end_hm)}</b> · כניסות עד <b>${esc(d.win_end_hm)}</b> · יוצאים עד <b>${esc(d.flat_hm)}</b> (שעון ישראל)</div>
+    <div class="decision ${d.status === "triggered" ? "go" : ""}"><b>${esc(d.coin)}</b> · ${esc(d.say || "")}${d.or_hi ? `<br><small>טווח הפתיחה: ${px(d.or_lo)} – ${px(d.or_hi)} · אמצע ${px(d.or_mid)}</small>` : ""}</div>
+    ${plan}
+    <div class="sub">כל המטבעות היום (לחיצה = גרף 5 דקות)</div><div class="dboard">${D.board.map(row).join("")}</div>
+    <details class="dcfg"><summary>⚙️ הגדרות וחוקים</summary>
+      <label>סשן ${sel("session", [["ny", "פתיחת ניו יורק (16:30)"], ["utc", "חצות UTC (02:00)"]])}</label>
+      <label>סטאפ ${sel("setup", [["orb", "פריצת טווח פתיחה"], ["level", "שיא/שפל 20 יום"]])}</label>
+      <label>סטופ ${sel("stop", [["or-mid", "אמצע הטווח"], ["or-far", "הצד הרחוק של הטווח"], ["atr", "1.5 ATR"]])}</label>
+      <label>טווח פתיחה (דקות) ${num("or_min", 5)}</label><label>יעד (R) ${num("target_r", 0.5)}</label>
+      <label>הפסד מקסימלי לעסקה ($) ${num("max_loss", 1)}</label><label>הפסד מקסימלי ליום ($) ${num("daily_loss", 5)}</label>
+      <label>עסקאות ביום ${num("max_trades", 1)}</label><label>סיכוי:סיכון מינימלי ${num("rr_min", 0.1)}</label><label>נפח מינימלי (× ממוצע הטווח, 0 = כבוי) ${num("vol_x", 0.1)}</label>
+      <button class="go" onclick="deskSave()">שמור</button></details>
+    <div class="sub" style="margin-top:8px">רק נר 5 דקות <b>סגור</b> נחשב (פתיל לא נחשב), טריגר אחד ליום. PASS = בדיקת חוקים, לא המלצה. מסחר דמו בלבד.</div>`;
+}
+async function deskSave() {
+  const body = {}; document.querySelectorAll("#desk [data-k]").forEach(el => body[el.dataset.k] = el.value);
+  try { await api("/api/desk/cfg", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); } catch (e) { alert(e.message); }
+  loadDesk();
+}
+async function deskOpen(coin) {
+  if (!confirm(`לפתוח עסקת דמו ב-${coin} לפי התוכנית?`)) return;
+  try { await api(`/api/desk/open/${coin}`, { method: "POST" }); } catch (e) { alert(e.message); }
+  refresh(); loadDesk(); loadView(true);
 }
 
 /* ---------- panels ---------- */
@@ -195,6 +246,7 @@ async function refresh() {
 async function pick(coin) {
   S.coin = coin;
   if (S.sigF === "coin") paintSignals();
+  if (PRO.desk) paintDesk(); setTimeout(loadDesk, 50);
   window.scrollTo({ top: 0, behavior: "smooth" });
   await api(`/api/focus/${coin || "auto"}`, { method: "POST" }).catch(() => {});
   await refresh(); await loadView(true);
@@ -206,14 +258,12 @@ async function resetBook() {
   const v = prompt("לאפס את התיק? כל העסקאות יימחקו. סכום התחלתי בדולרים:", "1000"); if (!v) return;
   try { await api(`/api/reset?balance=${encodeURIComponent(v)}`, { method: "POST" }); } catch (e) { alert(e.message); } refresh();
 }
-document.getElementById("tfs").addEventListener("click", e => {
-  const b = e.target.closest("button"); if (!b) return;
-  S.tf = b.dataset.tf; document.querySelectorAll("#tfs button").forEach(x => x.classList.toggle("on", x === b)); loadView(true);
-});
+
 document.getElementById("mode").addEventListener("click", e => { const b = e.target.closest("button"); if (b) setMode(b.dataset.m); });
 
 applyTheme(); buildChart(); paintSignals(); refresh().then(() => setMode(S.mode)); loadSignals();
 setInterval(loadSignals, 60000);
+paintDesk(); loadDesk(); setInterval(loadDesk, 30000);
 setInterval(refresh, 15000);
 setInterval(() => loadView(true), 60000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

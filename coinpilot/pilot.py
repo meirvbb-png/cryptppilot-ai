@@ -15,7 +15,7 @@ import numpy as np
 from . import agents as AG, alpha as AL, book as B, data as X, rider as RD, store as db
 
 COINS = ["BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "ADA", "LINK", "AVAX", "LTC"]
-ADVISORS = {"alpha": "📐 AlphaTrend", "rider": "📅 רוכב יומי"}
+ADVISORS = {"alpha": "📐 AlphaTrend", "rider": "📅 רוכב יומי", "day": "⏱️ דיי-טרייד"}
 _seen_bar = {}            # (advisor, coin) -> signal bar already acted on
 _cache = {}               # coin -> (ts, consultation)
 _state = dict(focus=None, focus_why="", last=0, err="")
@@ -176,19 +176,39 @@ def unpin():
     _state["pin"] = None
 
 
-TFMAP = {"5m": "5m", "15m": "15m", "1h": "1h", "4h": "4h", "1d": "1D", "1w": "1W"}
+# every TradingView timeframe: (exchange interval, how many of them make one bar, seconds per bar)
+TFMAP = {"1m": ("1m", 1, 60), "3m": ("1m", 3, 180), "5m": ("5m", 1, 300), "15m": ("15m", 1, 900), "30m": ("30m", 1, 1800),
+         "1h": ("1h", 1, 3600), "2h": ("1h", 2, 7200), "4h": ("4h", 1, 14400), "6h": ("1h", 6, 21600), "12h": ("4h", 3, 43200),
+         "1d": ("1D", 1, 86400), "3d": ("1D", 3, 259200), "1w": ("1W", 1, 604800), "1M": ("1M", 1, 2592000)}
+
+
+def hist(coin, tf="1h", end=0, bars=500):
+    """Candles for any timeframe; the ones the exchange lacks are built from smaller candles (UTC-aligned)."""
+    base, k, sec = TFMAP.get(tf, TFMAP["1h"])
+    rows, src = X.chart_history(coin, base, end, min(1500, bars * k))
+    if k == 1 or not rows:
+        return rows, src
+    out = {}
+    for t, o, h, l, c, v in rows:
+        b = int(t // sec * sec)
+        r = out.get(b)
+        if r is None:
+            out[b] = [b, o, h, l, c, v]
+        else:
+            r[2] = max(r[2], h); r[3] = min(r[3], l); r[4] = c; r[5] += v
+    return [out[b] for b in sorted(out)], src
 
 
 def candles(coin, tf="1h", end=0, bars=500):
     """Plain candles for scrolling back in time (the chart asks for older bars as you drag left)."""
-    rows, src = X.chart_history(X.norm(coin), TFMAP.get(tf, "1h"), end, bars)
+    rows, src = hist(X.norm(coin), tf, end, bars)
     return dict(candles=[r for r in rows if not end or r[0] < end], source=src)
 
 
 def view(coin, tf="1h"):
     """What the agent draws on the chart for one coin."""
     coin = X.norm(coin)
-    rows, src = X.chart_history(coin, TFMAP.get(tf, "1h"), 0, 500)
+    rows, src = hist(coin, tf, 0, 500)
     if not rows:
         return dict(error="אין נתוני גרף")
     import pandas as pd
@@ -204,7 +224,7 @@ def view(coin, tf="1h"):
     if c:
         zones += [dict(price=c["break_up"], color="#2962ff", label="פריצה 20 יום ▲"), dict(price=c["break_dn"], color="#2962ff", label="שבירה 20 יום ▼"),
                   dict(price=c["levels"]["hi"], color="#9598a1", label="התנגדות"), dict(price=c["levels"]["lo"], color="#9598a1", label="תמיכה")]
-        if tf in ("1d", "1w"):
+        if tf in ("1d", "3d", "1w", "1M"):
             e = df.close.ewm(span=50, adjust=False).mean()
             lines.append(dict(name="EMA50 יומי (המגמה)", color="#7c4dff", pts=[[int(t), round(float(v), 8)] for t, v in zip(a[:, 0], e.values)]))
     pos = [dict(id=p["id"], side=p["side"], entry=p["entry"], sl=p["sl"], tp=p["tp"], advisor=p["opened_by"], ts=p["ts"])
@@ -235,3 +255,13 @@ def state():
                 pinned=bool(_state.get("pin")), coins=tiles, positions=B.positions(), history=B.history(), curve=B.curve(),
                 log=[dict(id=a["id"], ts=a["ts"], kind=a["agent"], coin=a["coin"], text=a["detail"]) for a in acts],
                 backtest=BT.summary(), last=_state.get("last"), err=_state.get("err"))
+
+
+def levels():
+    """20-day high / low per coin from the agent's last consult (the desk's "level" setup)."""
+    out = {}
+    for coin in COINS:
+        c = _cache.get(coin, (0, None))[1]
+        if c:
+            out[coin] = (c.get("break_up"), c.get("break_dn"))
+    return out

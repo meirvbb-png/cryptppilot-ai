@@ -35,7 +35,7 @@ def open_position(coin, v, advisor, why, now=None):
     if acc["open"] >= MAX_OPEN:
         return None
     price, sl, tp, side = v["entry"], v["sl"], v["tp"], v["side"]
-    risk_usd = max(0.5, acc["equity"] * RISK_PCT)
+    risk_usd = v.get("risk_usd") or max(0.5, acc["equity"] * RISK_PCT)
     qty = risk_usd / (abs(price - sl) or 1e-9)
     cap = min(acc["equity"] * TRADE_PCT, acc["equity"] * BOOK_PCT - acc["used"], acc["free"])
     notional = min(qty * price, max(0.0, cap) * LEV)
