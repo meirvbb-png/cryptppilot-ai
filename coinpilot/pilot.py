@@ -15,7 +15,7 @@ import numpy as np
 from . import agents as AG, alpha as AL, book as B, data as X, rider as RD, store as db
 
 COINS = ["BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "ADA", "LINK", "AVAX", "LTC"]
-ADVISORS = {"alpha": "📐 AlphaTrend", "rider": "📅 רוכב יומי", "day": "⏱️ דיי-טרייד"}
+ADVISORS = {"alpha": "📐 AlphaTrend", "rider": "📅 רוכב יומי"}
 _seen_bar = {}            # (advisor, coin) -> signal bar already acted on
 _cache = {}               # coin -> (ts, consultation)
 _state = dict(focus=None, focus_why="", last=0, err="")

@@ -13,12 +13,13 @@ const TFSHORT = { "1m": "1ד", "3m": "3ד", "5m": "5ד", "15m": "15ד", "30m": "
 const store = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || "null"); return v == null ? d : v; } catch (e) { return d; } };
 const keep = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 const PRO = {
-  on: Object.assign({ vol: true, ema: true, e200: false, vwap: false, bb: false, rsi: false, macd: false, smc: true, agent: true, desk: true }, store("cp-ind", {})),
+  on: Object.assign({ vol: true, ema: true, e200: false, vwap: false, bb: false, rsi: false, macd: false, smc: true, agent: true }, store("cp-ind", {})),
+  /* the day-trade desk was removed in v29 */
   fav: store("cp-fav", ["1m", "5m", "15m", "1h", "4h", "1d"]), type: store("cp-type", "candles"), log: store("cp-log", false),
   K: [], key: "", tool: null, pend: null, draw: [], busy: false, older: true, loading: false, raf: 0, full: false, menu: null, desk: null,
 };
 const IND_LBL = { vol: ["📊", "ווליום"], ema: ["〰️", "EMA 20 / 50"], e200: ["〰️", "EMA 200"], vwap: ["⚖️", "VWAP (יומי)"], bb: ["🎯", "רצועות בולינגר"],
-  rsi: ["📉", "RSI 14"], macd: ["📶", "MACD 12 26 9"], smc: ["🏛️", "מבנה SMC (OB · FVG · BOS)"], agent: ["🤖", "קווי הסוכן + איתותים"], desk: ["⏱️", "דיי-טרייד: טווח פתיחה ותוכנית"] };
+  rsi: ["📉", "RSI 14"], macd: ["📶", "MACD 12 26 9"], smc: ["🏛️", "מבנה SMC (OB · FVG · BOS)"], agent: ["🤖", "קווי הסוכן + איתותים"] };
 const TYPES = { candles: "🕯️ נרות", ha: "🕯️ הייקין-אשי", bars: "📊 ברים", line: "📈 קו", area: "⛰️ שטח" };
 const TOOLS = { cursor: ["✛", "סמן"], trend: ["╱", "קו מגמה"], ray: ["→", "קרן"], hline: ["―", "קו אופקי"], box: ["▭", "מלבן"],
   fib: ["𝔽", "פיבונאצ׳י"], ruler: ["📏", "סרגל"], erase: ["⌫", "מחק ציור"] };
