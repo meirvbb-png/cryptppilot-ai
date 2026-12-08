@@ -44,7 +44,7 @@ def _coin_grid(h1, d1, t0, t1, vbt):
     entries = pd.DataFrame({c: L[c] for c in cols}, index=idx)
     shorts = pd.DataFrame({c: S[c] for c in cols}, index=idx)
     atr = AL.rma(AL.true_range(h1), 14)
-    sl = np.maximum(AL.SL_ATR * atr / h1.close, 0.004).values
+    sl = np.maximum(AL.SL_ATR * atr / h1.close, AL.MIN_STOP).values
     close = pd.DataFrame({c: h1.close.values for c in cols}, index=idx)
     slx = pd.DataFrame({c: sl for c in cols}, index=idx)
     pf = vbt.Portfolio.from_signals(close, entries=entries, short_entries=shorts, sl_stop=slx, tp_stop=slx * AL.TP_R,

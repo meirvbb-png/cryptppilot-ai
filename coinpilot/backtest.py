@@ -63,7 +63,7 @@ def run_alpha(coin, end):
             continue
         if not sig[i] or sig[i] != dt[i] or i >= len(cl) - 1:
             continue
-        d = int(sig[i]); e = cl[i]; r = max(AL.SL_ATR * a[i], 0.004 * e)
+        d = int(sig[i]); e = cl[i]; r = max(AL.SL_ATR * a[i], AL.MIN_STOP * e)
         pos = dict(d=d, e=e, r=r, sl=e - d * r, tp=e + d * AL.TP_R * r, i=i)
     return dict(trades=rs, hold=round((cl[-1] / cl[i0] - 1) * 100, 1))
 

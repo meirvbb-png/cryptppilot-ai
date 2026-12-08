@@ -46,7 +46,7 @@ def _alpha(coin, h1, d1):
         t = int(h.index[i].timestamp())
         if t < t0 or not ds[i] or int(s.iloc[i]) != int(ds[i]):
             continue
-        side = int(s.iloc[i]); e = float(C[i]); r = max(AL.SL_ATR * float(atr.iloc[i]), 0.004 * e)
+        side = int(s.iloc[i]); e = float(C[i]); r = max(AL.SL_ATR * float(atr.iloc[i]), AL.MIN_STOP * e)
         sl, tp = e - side * r, e + side * AL.TP_R * r
         bars = list(zip(H[i + 1:], L[i + 1:], C[i + 1:])) + [(live, live, live)]
         st, rr, xp = _status(side, e, sl, tp, bars, AL.EXP_H)

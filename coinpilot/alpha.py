@@ -16,6 +16,9 @@ from . import data as X, store as db
 # often (10/3 ×2, 10/2, 7/3, 14/2, 28/3). The published 14/1 lost after costs in the deep test (−18.9R / 360 days).
 DEFAULT = dict(period=10, coeff=3.0)
 TF, EXP_H, SL_ATR, TP_R = "1h", 72, 1.5, 2.5
+# v28: stop at least 2.5% from entry. With the old 0.4% floor, fees + slippage ate up to 0.4R a trade on quiet hours;
+# picked on the older year (2024-25), confirmed on the newer one: +46→+81R / +92→+121R, and profitable with double fees.
+MIN_STOP = 0.025
 
 
 def params():
@@ -76,7 +79,7 @@ def verdict(coin):
     if s != dside:
         return dict(action="no_trade", reason="against the daily trend")
     price = float(h1.close.iloc[-1]); a = float(rma(true_range(h1), 14).iloc[-1])
-    r = max(SL_ATR * a, 0.004 * price)
+    r = max(SL_ATR * a, MIN_STOP * price)
     return dict(action="trade", side=s, entry=price, sl=price - s * r, tp=price + s * TP_R * r,
                 symbol=X.norm(coin) + "USDT", style="day", exp_h=EXP_H, strength=50,
                 bar=int(h1.index[-1].timestamp()), params=p)

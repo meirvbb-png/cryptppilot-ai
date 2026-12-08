@@ -45,10 +45,11 @@ def prep_alpha(h1, d1, p):
                 atr=AL.rma(AL.true_range(h1), 14).values, sig=sig, dt=dt)
 
 
-def sim_alpha(a, i0, sig=None, fee=FEE, use_filter=True):
+def sim_alpha(a, i0, sig=None, fee=FEE, use_filter=True, floor=None, sl_atr=None, tp_r=None, i1=None):
+    sl_atr = sl_atr or AL.SL_ATR; tp_r = tp_r or AL.TP_R; floor = floor or AL.MIN_STOP
     sig = a["sig"] if sig is None else sig
     hi, lo, cl, atr, dt, ts = a["hi"], a["lo"], a["cl"], a["atr"], a["dt"], a["ts"]
-    rs, pos, n = [], None, len(cl)
+    rs, pos, n = [], None, len(cl) if i1 is None else i1
     for i in range(i0, n):
         if pos:
             d = pos[0]; e, r, sl, tp, ii = pos[1], pos[2], pos[3], pos[4], pos[5]; ex = None
@@ -63,8 +64,8 @@ def sim_alpha(a, i0, sig=None, fee=FEE, use_filter=True):
         s = sig[i]
         if not s or (use_filter and s != dt[i]) or i >= n - 1 or np.isnan(atr[i]):
             continue
-        e = cl[i]; r = max(AL.SL_ATR * atr[i], 0.004 * e)
-        pos = [int(s), e, r, e - s * r, e + s * AL.TP_R * r, i]
+        e = cl[i]; r = max(sl_atr * atr[i], floor * e)
+        pos = [int(s), e, r, e - s * r, e + s * tp_r * r, i]
     return rs
 
 
