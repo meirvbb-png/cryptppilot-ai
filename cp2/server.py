@@ -1,0 +1,209 @@
+"""CoinPilot 2 server."""
+import asyncio, hmac, json, logging, time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from coinpilot import config as C, data as X
+from . import db, book as B, scanner as S, bot, agent as A, methods as M
+
+log = logging.getLogger("cp2")
+ROOT = Path(__file__).resolve().parent
+STATIC = ROOT / "static"
+VERSION = "2.0"
+_t = {"scan": 0, "swing": 0, "brief": None}
+
+
+async def _loop():
+    await asyncio.sleep(3)
+    while True:
+        now = time.time()
+        try:
+            await asyncio.to_thread(B.track)
+            if now - _t["scan"] > 150:
+                _t["scan"] = now
+                await asyncio.to_thread(S.scan)
+                await asyncio.to_thread(bot.run_quick)
+                _t["brief"] = await asyncio.to_thread(A.brief)
+            if now - _t["swing"] > 600:
+                _t["swing"] = now
+                await asyncio.to_thread(bot.run_swing)
+        except Exception as e:
+            log.warning("loop: %s", e)
+        await asyncio.sleep(20)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    for b in B.BOOKS:
+        if db.get("born_" + b) is None:
+            db.put("born_" + b, time.time()); db.put("start_" + b, 1000.0)
+    if not db.get("hello"):
+        db.put("hello", True)
+        db.event("info", "", "ברוך הבא ל-CoinPilot 2: בוט סווינג (מוכח), בוט מהיר (ניסוי), התיק שלך, סורק וסוכן. הכל דמו.")
+    task = asyncio.create_task(_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
+app = FastAPI(lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+PROXY = ("x-forwarded-for", "x-real-ip", "forwarded")
+
+
+def _local(r):
+    h = r.client.host if r.client else ""
+    return h in ("127.0.0.1", "::1", "localhost") and not any(k in r.headers for k in PROXY)
+
+
+@app.middleware("http")
+async def auth(request: Request, call_next):
+    p = request.url.path
+    if p.startswith("/api") and p != "/api/ping":
+        tok = request.headers.get("x-token") or request.cookies.get("cptoken") or request.query_params.get("token") or ""
+        if not (_local(request) or hmac.compare_digest(tok, C.TOKEN)):
+            return JSONResponse({"error": "צריך קוד גישה"}, status_code=401)
+    return await call_next(request)
+
+
+def bad(e):
+    return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.get("/")
+def index(request: Request, token: str = ""):
+    if token and hmac.compare_digest(token, C.TOKEN):
+        r = RedirectResponse("/", status_code=303)
+        r.set_cookie("cptoken", C.TOKEN, max_age=365 * 86400, httponly=True, samesite="lax", secure=not _local(request))
+        return r
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/sw.js")
+def sw():
+    return FileResponse(STATIC / "sw.js", media_type="application/javascript", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/api/ping")
+def ping():
+    return dict(ok=True, version=VERSION)
+
+
+@app.get("/api/home")
+def home():
+    unread = db.q("SELECT COUNT(*) n FROM events WHERE seen=0")[0]["n"]
+    return dict(books=[B.account(b) for b in B.BOOKS], brief=_t["brief"] or A.brief(), unread=unread,
+                bots={b: bot.enabled(b) for b in ("swing", "quick")}, curves={b: B.curve(b) for b in B.BOOKS},
+                ai=bool(__import__("os").environ.get("CP_LLM_KEY")))
+
+
+@app.get("/api/scanner")
+def scanner(f: str = "best"):
+    return S.view(f)
+
+
+@app.get("/api/coin/{coin}")
+async def coin(coin: str):
+    d = await asyncio.to_thread(S.coin, coin)
+    if not d:
+        return bad("אין נתונים למטבע הזה")
+    sw = await asyncio.to_thread(M.rider, X.norm(coin))
+    return dict(d, rider=sw)
+
+
+@app.get("/api/candles/{coin}")
+async def candles(coin: str, tf: str = "1h", bars: int = 500):
+    rows, src = await asyncio.to_thread(X.chart_history, coin, tf, 0, bars)
+    return dict(rows=rows, src=src)
+
+
+@app.get("/api/methods")
+def methods():
+    r = json.loads((ROOT / "research.json").read_text())
+    return dict(research=r, live=dict(rider=B.stats("rider"), quick=B.stats("quick")), rider=M.RIDER, quick=M.QUICK)
+
+
+@app.get("/api/watch")
+async def watch():
+    return dict(rows=await asyncio.to_thread(bot.watchlist))
+
+
+@app.get("/api/book/{book}")
+def book(book: str):
+    if book not in B.BOOKS:
+        return bad("אין תיק כזה")
+    return dict(account=B.account(book), open=B.positions(book), history=B.history(book), curve=B.curve(book))
+
+
+@app.post("/api/trade")
+async def trade(req: Request):
+    j = await req.json()
+    try:
+        tp = j.get("tp")
+        tid = await asyncio.to_thread(B.open_trade, "me", j.get("method") or "manual", j["coin"], int(j["side"]), float(j["sl"]),
+                                      float(tp) if tp else None, float(j.get("risk", 1)), float(j.get("lev", 5)),
+                                      float(j["hours"]) if j.get("hours") else None, j.get("note", ""))
+        return dict(ok=True, id=tid)
+    except Exception as e:
+        return bad(e)
+
+
+@app.post("/api/close/{tid}")
+async def close(tid: int):
+    try:
+        return dict(ok=True, pnl=await asyncio.to_thread(B.close_id, tid))
+    except Exception as e:
+        return bad(e)
+
+
+@app.post("/api/stop/{tid}")
+def stop(tid: int, sl: float):
+    t = db.q("SELECT * FROM trades WHERE id=? AND status='open' AND book='me'", (tid,))
+    if not t:
+        return bad("העסקה לא נמצאה")
+    px = t[0]["last_px"]
+    if t[0]["side"] * (px - sl) <= 0:
+        return bad("הסטופ חייב להיות מתחת למחיר בלונג / מעליו בשורט")
+    B.move_stop(tid, sl); return dict(ok=True)
+
+
+@app.post("/api/reset/{book}")
+def reset(book: str, balance: float = 1000.0):
+    if book not in B.BOOKS:
+        return bad("אין תיק כזה")
+    B.reset(book, balance); return dict(ok=True)
+
+
+@app.post("/api/bot/{name}")
+def toggle(name: str, on: int = 1):
+    if name not in ("swing", "quick"):
+        return bad("אין בוט כזה")
+    db.put("on_" + name, bool(on))
+    db.event("info", "", f"{B.BOOKS[name]} {'הופעל' if on else 'הושהה'}"); return dict(ok=True)
+
+
+@app.post("/api/agent/ask")
+async def ask(req: Request):
+    j = await req.json()
+    q = (j.get("q") or "").strip()[:500]
+    if not q:
+        return bad("שאלה ריקה")
+    return await asyncio.to_thread(A.ask, q, j.get("hist") or [])
+
+
+@app.get("/api/events")
+def events(n: int = 60):
+    return dict(rows=db.q("SELECT * FROM events ORDER BY id DESC LIMIT ?", (n,)))
+
+
+@app.post("/api/events/seen")
+def seen():
+    db.x("UPDATE events SET seen=1 WHERE seen=0"); return dict(ok=True)

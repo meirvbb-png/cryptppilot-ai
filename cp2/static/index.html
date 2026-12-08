@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>CoinPilot 2</title>
+<meta name="theme-color" content="#0b0d12">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/static/icon-180.png">
+<link rel="stylesheet" href="/static/app.css?v=2">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><b>CoinPilot</b><span>2</span><em>דמו</em></div>
+  <button id="bell" class="bell" aria-label="התראות">🔔<i id="unread" hidden></i></button>
+</header>
+<main>
+  <section id="t-home" class="tab on"></section>
+  <section id="t-scan" class="tab"></section>
+  <section id="t-chart" class="tab"></section>
+  <section id="t-methods" class="tab"></section>
+  <section id="t-book" class="tab"></section>
+</main>
+<nav class="tabs">
+  <button data-t="home" class="on"><span>🏠</span>בית</button>
+  <button data-t="scan"><span>📡</span>סורק</button>
+  <button data-t="chart"><span>📈</span>גרף</button>
+  <button data-t="methods"><span>📘</span>שיטות</button>
+  <button data-t="book"><span>💼</span>תיקים</button>
+</nav>
+<div id="sheet" class="sheet" hidden><div class="sh-bg"></div><div class="sh-body"></div></div>
+<div id="toast" class="toast" hidden></div>
+<script src="/static/lwc.js?v=2"></script>
+<script src="/static/app.js?v=2"></script>
+</body>
+</html>
