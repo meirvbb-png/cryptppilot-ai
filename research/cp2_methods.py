@@ -35,7 +35,8 @@ def resample(h1, rule):
     return d
 
 
-def walk(df, entries, bar_sec, fee=FEE, be=True, trail=None, max_bars=None):
+def walk(df, entries, bar_sec, fee=None, be=True, trail=None, max_bars=None):
+    fee = FEE if fee is None else fee
     """entries: list of (i, side, risk, target_or_None). Enter at close of bar i. trail: array of channel stop per bar
     (long uses trail_lo, short trail_hi) given as (lo, hi) tuple. Returns trades (t_in, t_out, side, r, bars)."""
     hi, lo, cl, ts = df.high.values, df.low.values, df.close.values, df.ts.values
