@@ -1,0 +1,18 @@
+<!doctype html><html lang="he" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>משרד קריפטו</title>
+<style>body{font:15px system-ui;background:#131722;color:#d1d4dc;margin:0;padding:16px;max-width:760px;margin:auto}
+textarea{width:100%;box-sizing:border-box;background:#1e222d;color:inherit;border:1px solid #363a45;border-radius:8px;padding:10px;font:inherit}
+button{background:#2962ff;color:#fff;border:0;border-radius:8px;padding:10px 18px;margin-top:8px;font:inherit}
+.c{background:#1e222d;border-radius:10px;padding:12px;margin:12px 0}.t{color:#868993;font-size:13px}pre{white-space:pre-wrap;font:inherit}</style>
+<h2>משרד קריפטו</h2><div class=t id=ag></div>
+<textarea id=q rows=3 placeholder="מה לבדוק? למשל: נתח את ETH ב-15 דקות וקבע סיכון"></textarea>
+<button onclick=ask()>שלח למנהל</button><div class=t>מחקר בלבד. אין מסחר ואין מפתחות.</div><div id=out></div>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+fetch('/api/agents').then(r=>r.json()).then(a=>$('ag').textContent='צוות: '+a.map(x=>x.role).join(' · '));
+async function ask(){const t=$('q').value.trim();if(!t)return;await fetch('/api/ask',{method:'POST',body:JSON.stringify({text:t})});$('q').value='';load()}
+async function load(){const j=await (await fetch('/api/jobs')).json();$('out').innerHTML=j.map(x=>`<div class=c><b>${esc(x.text)}</b> <span class=t>${x.status}</span>`+
+(x.assignments||[]).map(a=>`<div class=t>• ${esc(a.agent)} (${a.status}): ${esc(a.task)}</div>`).join('')+
+(x.report?`<pre>${esc(x.report)}</pre>`:'')+(x.error?`<pre>${esc(x.error)}</pre>`:'')+`</div>`).join('')}
+setInterval(load,3000);load();
+</script></html>
