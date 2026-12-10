@@ -28,8 +28,9 @@ textarea{width:100%;resize:vertical}pre{white-space:pre-wrap;font:inherit;margin
 <textarea id="q" rows="2" placeholder="שאל את המשרד (אופציונלי)"></textarea>
 <div class="row" style="margin-top:8px"><button id="askb" onclick="ask()">שלח לצוות</button><span class="mut" id="ost"></span></div></div><div id="ans"></div></section>
 <section id="s-chart"><div class="row"><select id="csym"></select></div><div id="tv"></div></section>
+<section id="s-demo"><div id="dst"></div></section>
 <section id="s-det"><button class="g" onclick="tab('sig')">חזרה</button><div id="det"></div><div id="chart"></div></section>
-<nav><button data-t="sig" class="on">איתותים</button><button data-t="off">המשרד</button><button data-t="chart">גרף TradingView</button></nav>
+<nav><button data-t="sig" class="on">איתותים</button><button data-t="demo">דמו</button><button data-t="off">המשרד</button><button data-t="chart">גרף TradingView</button></nav>
 <script src="/lw.js"></script>
 <script>
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
@@ -39,7 +40,7 @@ const api=(p,o={})=>fetch(p,{...o,headers:{'x-key':KEY,'content-type':'applicati
 const f=(n,d=2)=>n==null?'-':(+n).toFixed(n>=100?2:n>=1?3:5);
 let cur=null,pairs=[];
 function tab(t){document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id==='s-'+(t==='sig'?'sig':t)));
- document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));if(t==='chart')tv()}
+ document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));if(t==='chart')tv();if(t==='demo')loadDemo()}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>tab(b.dataset.t));
 function card(s){const tag=s.side?`<span class="pill ${s.side==='LONG'?'L':'S'}">${s.side}</span>`:`<span class="pill N">${s.error?'שגיאה':'אין איתות'}</span>`;
  return `<div class="card" onclick="detail('${s.sym}')"><div class="row" style="justify-content:space-between"><b>${s.sym.replace('USDT','')}/USDT</b>${tag}</div>`+
@@ -63,6 +64,15 @@ async function ask(){const sym=$('osym').value;$('askb').disabled=true;$('ost').
   const a=j.agents,b=(t,x)=>`<div class="card"><b>${t}</b><pre>${esc(x)}</pre></div>`;
   $('ans').innerHTML=b('מנהל המשרד',a.manager)+b('אנליסט',a.analyst)+b('מנהל סיכונים',a.risk)+(j.aiUsed?'':'<div class="warn">המודל החינמי לא זמין כרגע (מכסה יומית?). מוצג סיכום מבוסס חוקים.</div>');$('ost').textContent=''}
  catch(e){$('ans').innerHTML='<div class="card err">'+esc(e.message)+'</div>';$('ost').textContent=''}$('askb').disabled=false}
+const R=(n,d=2)=>n==null?'-':`<span dir="ltr">${n>=0?'+':'-'}${Math.abs(n).toFixed(d)}</span>`,M=n=>n==null?'':`<span dir="ltr">${n>=0?'+':'-'}$${Math.abs(n).toFixed(2)}</span>`,col=n=>n>=0?'var(--up)':'var(--dn)';
+const WHY={sl:'SL',tp2:'TP2',be:'TP1 + יציאה בכניסה',time:'פג זמן'};
+async function loadDemo(){try{const j=await api('/api/stats');
+ const hd=`<div class="card"><div class="row" style="justify-content:space-between"><div><div class="mut">יתרת דמו</div><b style="font-size:22px">$${j.balance.toFixed(2)}</b></div><div style="text-align:left"><div class="mut">רווח/הפסד</div><b style="color:${col(j.pnl)}">${M(j.pnl)}</b></div></div>
+ <div class="lv"><div><b>${j.n}</b><span>עסקאות</span></div><div><b>${j.winRate==null?'-':(j.winRate*100).toFixed(0)+'%'}</b><span>הצלחה</span></div><div><b>${j.avgR==null?'-':R(j.avgR)}</b><span>R ממוצע</span></div><div><b>${j.pf==null?'-':j.pf.toFixed(2)}</b><span>PF</span></div></div>
+ <div class="warn">${j.n<30?'פחות מ-30 עסקאות: אין עדיין מסקנה סטטיסטית.':'מדגם גדול מספיק להתחיל לשפוט.'} דמו בלבד: $450, עמלה 0.055%, החלקה 0.02%.</div></div>`;
+ const op=j.open.length?'<b>פתוחות</b>'+j.open.map(t=>`<div class="card"><div class="row" style="justify-content:space-between"><b>${t.sym.replace('USDT','')} <span class="pill ${t.side==='LONG'?'L':'S'}">${t.side}</span></b><b style="color:${col(t.upnl??0)}">${M(t.upnl)}</b></div><div class="mut" style="direction:ltr;text-align:right">E ${f(t.entry)} · SL ${f(t.sl)} · TP ${f(t.tp1)}/${f(t.tp2)}${t.stage?' · חצי נסגר':''}</div></div>`).join(''):'<div class="card mut">אין עסקאות פתוחות. עסקה נפתחת אוטומטית כשיש איתות (נבדק כל 15 דקות).</div>';
+ const cl=j.closed.length?'<b>היסטוריה</b>'+j.closed.map(t=>`<div class="card"><div class="row" style="justify-content:space-between"><span>${t.sym.replace('USDT','')} <span class="pill ${t.side==='LONG'?'L':'S'}">${t.side}</span> <span class="mut">${WHY[t.reason]||t.reason} · ${t.tf}</span></span><b style="color:${col(t.pnl)}">${M(t.pnl)} (${R(t.r)}R)</b></div></div>`).join(''):'';
+ $('dst').innerHTML=hd+op+cl}catch(e){$('dst').innerHTML='<div class="card err">'+esc(e.message)+'</div>'}}
 function tv(){const s=$('csym').value||'BTCUSDT';if($('tv').dataset.s===s)return;$('tv').dataset.s=s;$('tv').innerHTML='';
  const w=document.createElement('div');w.className='tradingview-widget-container';w.style.height='100%';w.innerHTML='<div class="tradingview-widget-container__widget" style="height:100%"></div>';
  const sc=document.createElement('script');sc.src='https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';sc.async=true;
