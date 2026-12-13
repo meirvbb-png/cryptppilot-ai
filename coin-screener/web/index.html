@@ -1,0 +1,52 @@
+<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#131722"><link rel="manifest" href="/manifest.json"><link rel="icon" href="/icon-192.png">
+<title>סורק מטבעות</title>
+<style>
+:root{--bg:#131722;--card:#1e222d;--line:#2a2e39;--tx:#d1d4dc;--mut:#868993;--ok:#26a69a;--bad:#ef5350;--unk:#f5b942;--ac:#2962ff}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,sans-serif}
+body{padding:0 14px 40px;max-width:720px;margin:auto}header{padding:14px 0 6px}h1{font-size:18px;margin:0}h2{font-size:15px;margin:18px 0 6px}
+.mut{color:var(--mut);font-size:13px}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+select,input,button{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+button{background:var(--ac);border:0;color:#fff}button.g{background:var(--card);border:1px solid var(--line);color:var(--tx)}button:disabled{opacity:.5}
+input{width:100%}.card{background:var(--card);border-radius:12px;padding:12px;margin:10px 0}
+.pill{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:700}.W{background:#26a69a33;color:var(--ok)}.P{background:#2a2e39;color:var(--mut)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.chip{font-size:11px;padding:2px 8px;border-radius:6px;background:#161a25;border:1px solid var(--line)}
+.chip.OK{color:var(--ok);border-color:#26a69a55}.chip.FAIL{color:var(--bad);border-color:#ef535055}.chip.UNKNOWN{color:var(--unk);border-color:#f5b94255}
+.big{font-size:20px;font-weight:700;text-align:center;padding:18px}.warn{font-size:12px;color:var(--unk)}.err{color:var(--bad)}a{color:#6aa0ff}
+.kv{display:flex;gap:4px 14px;flex-wrap:wrap;font-size:13px;color:var(--mut)}
+</style></head><body>
+<header><h1>סורק מטבעות: סינון לפי כללים</h1><div class="mut">מחקר בלבד · אין מסחר ואין מפתחות · מה שלא ניתן לאמת מסומן UNKNOWN</div></header>
+<div class="card"><div class="row"><select id="cap"><option value="10e6,100e6">שווי שוק 10M–100M$</option><option value="20e6,500e6" selected>שווי שוק 20M–500M$</option><option value="100e6,2e9">שווי שוק 100M–2B$</option><option value="0,1e12">כל הטווחים</option></select>
+<label class="mut">פוזיציה $<input id="pos" type="number" value="450" min="50" style="width:90px;display:inline-block"></label>
+<button id="go" onclick="scan()">סרוק</button></div><div class="mut" id="st" style="margin-top:6px"></div></div>
+<div id="out"></div>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+try{const h=location.hash.match(/key=([^&]+)/);if(h){localStorage.setItem('k',decodeURIComponent(h[1]));history.replaceState(null,'',location.pathname)}}catch{}
+const KEY=(()=>{try{return localStorage.getItem('k')||''}catch{return ''}})();
+const api=(p,o={})=>fetch(p,{...o,headers:{'x-key':KEY,'content-type':'application/json'}}).then(async r=>{const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j});
+const N=(n,d=2)=>n==null?'?':(+n).toFixed(d),$$=n=>n==null?'?':n>=1e9?(n/1e9).toFixed(2)+'B':n>=1e6?(n/1e6).toFixed(1)+'M':(n/1e3).toFixed(0)+'K';
+const GL={liquidity:'נזילות יציאה',volume:'נפח',corroboration:'אימות בורסאי',catalyst:'קטליסט',unlock:'שחרורי טוקנים',holders:'פיזור אחזקות'};
+function card(c){return `<div class="card"><div class="row" style="justify-content:space-between"><b style="font-size:17px">${esc(c.base)}/USDT</b><span class="pill ${c.verdict==='WATCH'?'W':'P'}">${c.verdict}</span></div>
+<div class="chips">${Object.entries(c.gates).map(([k,v])=>`<span class="chip ${v}">${GL[k]}: ${v}</span>`).join('')}</div>
+<div class="kv"><span>נפח 24ש ${$$(c.vol24)}$</span><span>חציון30 ${$$(c.volMedian)}$ (${N(c.volRatio)}x)</span><span>סליפג' ${N(c.slipBuy)}%/${N(c.slipSell)}%</span><span>ספרד ${N(c.spreadPct)}%</span><span>7ד ${N(c.chg7d,0)}% · 30ד ${N(c.chg30d,0)}%</span>${c.mcap?`<span>שווי שוק ${$$(c.mcap)}$</span>`:''}${c.fdv?`<span>FDV ${$$(c.fdv)}$</span>`:''}</div>
+<div style="margin-top:8px"><b>${c.verdict==='WATCH'?'קטליסט':'הסיבה החזקה ביותר ללכת'}:</b> ${c.verdict==='WATCH'?esc(c.catalyst.text||'')+' ('+esc(c.catalyst.date)+')':esc(c.reason)}</div>
+<div class="mut" style="margin-top:4px">תרחיש דוב: ${esc(c.bear)}</div>
+${c.flags.length?`<div class="warn" style="margin-top:4px">${c.flags.map(esc).join(' · ')}</div>`:''}
+<div class="row" style="margin-top:8px;justify-content:space-between"><span class="mut">מקורות: ${c.sources.map(s=>`<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.label)}</a>`).join(' · ')}</span><button class="g" onclick="cat('${esc(c.base)}')">${c.catalyst?'ערוך':'הוסף'} קטליסט</button></div>
+<div id="f-${esc(c.base)}"></div></div>`}
+function cat(b){const el=$('f-'+b);if(el.innerHTML){el.innerHTML='';return}
+ el.innerHTML=`<div style="margin-top:8px"><input id="d-${b}" type="date"><input id="u-${b}" placeholder="קישור https להודעה המקורית (חובה לקטליסט מאומת)" style="margin-top:6px"><input id="t-${b}" placeholder="תיאור קצר" style="margin-top:6px"><div class="row" style="margin-top:6px"><button onclick="saveCat('${b}')">שמור</button><button class="g" onclick="delCat('${b}')">מחק</button></div><div class="mut">בלי קישור לאנונס המקורי זו שמועה, ולא תיחשב קטליסט.</div></div>`}
+async function saveCat(b){try{await api('/api/catalyst',{method:'POST',body:JSON.stringify({sym:b,date:$('d-'+b).value,url:$('u-'+b).value,text:$('t-'+b).value})});scan(true)}catch(e){alert(e.message)}}
+async function delCat(b){try{await api('/api/catalyst',{method:'POST',body:JSON.stringify({sym:b,delete:true})});scan(true)}catch(e){alert(e.message)}}
+async function scan(fresh){const [a,z]=$('cap').value.split(',');$('go').disabled=true;$('st').textContent='סורק… (עד חצי דקה)';$('out').innerHTML='';
+ try{const j=await api(`/api/scan?capMin=${a}&capMax=${z}&pos=${$('pos').value}${fresh?'&fresh=1':''}`);
+  $('st').textContent='נסרק '+new Date(j.scannedAt).toLocaleString('he-IL')+` · ${j.universe} מועמדים לפי נפח, נותחו ${j.analyzed}`;
+  let h=(j.notes||[]).map(n=>`<div class="card warn">${esc(n)}</div>`).join('');
+  h+=j.result==='WATCH'?`<h2>WATCH (${j.watch.length})</h2>`+j.watch.map(card).join(''):`<div class="card big">NO CANDIDATES</div><div class="mut">אף מטבע לא עבר את כל הבדיקות, כולל קטליסט מאומת. זו תוצאה תקינה.</div>`;
+  if(j.ran.length)h+=`<h2>כבר רצו</h2><div class="mut">${j.ran.map(c=>esc(c.base)+' '+N(c.chg7d,0)+'% / 7ד').join(' · ')}</div>`;
+  h+=`<h2>כל מה שנבדק</h2>`+j.coins.map(card).join('');$('out').innerHTML=h}
+ catch(e){$('st').textContent='';$('out').innerHTML='<div class="card err">'+esc(e.message==='unauthorized'?'חסר קוד גישה. פתח את הקישור המלא שנשלח אליך.':e.message)+'</div>'}$('go').disabled=false}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+</script></body></html>
