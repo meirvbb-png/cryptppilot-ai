@@ -1,0 +1,64 @@
+<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0e1116">
+<link rel="manifest" href="/manifest.json"><link rel="icon" href="/icon-192.png"><title>סוכן הסורק</title>
+<style>
+:root{--bg:#0e1116;--card:#171c24;--line:#262d38;--tx:#e6e9ee;--mut:#8b94a3;--ok:#3ecf8e;--bad:#ff6b6b;--unk:#f2b84b;--ac:#4c8dff}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,sans-serif}
+body{padding:0 14px calc(40px + env(safe-area-inset-bottom));max-width:680px;margin:auto}
+header{display:flex;align-items:center;justify-content:space-between;padding:16px 0 8px}h1{font-size:19px;margin:0}
+.mut{color:var(--mut);font-size:13px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
+button,select,input{font:inherit;color:var(--tx);background:#10151c;border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+button.p{background:var(--ac);border:0;color:#fff;font-weight:600}button:disabled{opacity:.5}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.big{font-size:22px;font-weight:800}.ok{color:var(--ok)}.unk{color:var(--unk)}.bad{color:var(--bad)}
+.lab{display:inline-block;font-size:12px;font-weight:700;padding:2px 10px;border-radius:99px;background:#262d38}.lab.WATCH{background:#3ecf8e22;color:var(--ok)}
+dl{margin:10px 0 0;display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:14px}dt{color:var(--mut)}dd{margin:0}
+a{color:#7fb0ff;word-break:break-all}details summary{cursor:pointer;color:var(--mut)}.hist button{width:100%;text-align:right;margin-top:6px}
+label{display:block;margin-top:8px;color:var(--mut);font-size:13px}input{width:100%}
+</style></head><body>
+<header><h1>סוכן הסורק</h1><span class="mut">מחקר בלבד · בלי מסחר ובלי מפתחות</span></header>
+<div class="card" id="top"></div>
+<div id="rep"></div>
+<details class="card"><summary>הגדרות סריקה</summary>
+<label>בורסה</label><select disabled><option>MEXC (ספוט)</option></select>
+<label>שווי שוק מינימום ($ מיליון)</label><input id="cmin" type="number" min="0">
+<label>שווי שוק מקסימום ($ מיליון)</label><input id="cmax" type="number" min="1">
+<label>גודל פוזיציה ($)</label><input id="pos" type="number" min="50">
+<label style="display:flex;gap:8px;align-items:center"><input id="auto" type="checkbox" style="width:auto"> סריקה אוטומטית אחת ל-24 שעות (צורכת מכסה של המנוי)</label>
+<div class="row" style="margin-top:12px"><button class="p" onclick="saveCfg()">שמור</button><span class="mut" id="cst"></span></div></details>
+<div class="card hist" id="hist"></div>
+<div class="mut" style="margin-top:12px">הסוכן הוא Claude שרץ בסשן מתוזמן ומפרסם לכאן דוח. הבקשה נקלטת בבדיקה הבאה (עד כמה שעות). לא ייעוץ פיננסי; WATCH אינו אות קנייה.</div>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+try{const h=location.hash.match(/key=([^&]+)/);if(h){localStorage.setItem('k',decodeURIComponent(h[1]));history.replaceState(null,'',location.pathname)}}catch{}
+const KEY=(()=>{try{return localStorage.getItem('k')||''}catch{return ''}})();
+const api=(p,o={})=>fetch(p,{...o,headers:{'x-key':KEY,'content-type':'application/json'}}).then(async r=>{const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j});
+const safeUrl=u=>/^https:\/\/[^\s<>"']+$/.test(u||'')?u:null;
+const when=s=>{const d=new Date(s);return isNaN(d)?esc(s):d.toLocaleString('he-IL',{dateStyle:'short',timeStyle:'short'})};
+const CS={CONFIRMED:['מאומת','ok'],UNCONFIRMED:['לא מאומת (שמועה)','unk'],UNKNOWN:['UNKNOWN','unk']};
+function coin(c){const cs=CS[c.catalyst.status]||CS.UNKNOWN,cu=safeUrl(c.catalyst.url);
+ return `<div class="card"><div class="row" style="justify-content:space-between"><span class="big">${esc(c.ticker)}</span><span class="lab ${c.label}">${c.label}</span></div>
+ <div class="mut">${esc(c.chain)}</div>${c.label==='PASS'?`<div style="margin-top:8px"><b>הסיבה החזקה ביותר ללכת:</b> ${esc(c.reason)}</div>`:''}
+ <dl><dt>קטליסט</dt><dd class="${cs[1]}">${cs[0]}${c.catalyst.text?': '+esc(c.catalyst.text):''}${c.catalyst.date?' ('+esc(c.catalyst.date)+')':''}${cu?` · <a href="${esc(cu)}" target="_blank" rel="noopener noreferrer">מקור</a>`:''}</dd>
+ <dt>נזילות</dt><dd>${esc(c.liquidity)||'<span class=unk>UNKNOWN</span>'}</dd><dt>נפח</dt><dd>${esc(c.volume)||'<span class=unk>UNKNOWN</span>'}</dd>
+ <dt>שחרורי טוקנים</dt><dd>${esc(c.unlock)||'<span class=unk>UNKNOWN</span>'}</dd><dt>שווי שוק / FDV</dt><dd>${esc(c.supply)||'<span class=unk>UNKNOWN</span>'}</dd>
+ <dt>תנועה</dt><dd>${esc(c.move)||'-'}</dd><dt>תרחיש דוב</dt><dd>${esc(c.bear)||'-'}</dd></dl>
+ ${c.unknown.length?`<div class="unk" style="margin-top:8px;font-size:13px">UNKNOWN: ${c.unknown.map(esc).join(' · ')}</div>`:''}
+ <div class="mut" style="margin-top:8px">${c.sources.map(s=>{const u=safeUrl(s.url);return u?`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(s.label||'מקור')}</a>`:''}).filter(Boolean).join(' · ')}</div></div>`}
+function report(r){if(!r)return '<div class="card mut">עוד אין דוח. לחץ "בקש סריקה".</div>';
+ return `<div class="card"><div class="mut">נסרק ${when(r.scannedAt)} · ${esc(r.inputs)}</div>
+ <div class="big ${r.result==='WATCH'?'ok':''}" style="margin-top:6px">${r.result==='WATCH'?'WATCH ('+r.coins.filter(c=>c.label==='WATCH').length+')':'NO CANDIDATES'}</div>
+ ${r.result!=='WATCH'?'<div class="mut">אף שם לא עבר את כל הבדיקות. זה הפלט הצפוי רוב הזמן.</div>':''}</div>`+r.coins.map(coin).join('')+
+ (r.gaps.length?`<div class="card"><b>מה לא הצלחתי לבדוק</b><ul style="margin:6px 0 0;padding-inline-start:18px">${r.gaps.map(g=>`<li>${esc(g)}</li>`).join('')}</ul></div>`:'')}
+let S=null,LP=null;
+async function load(){try{S=await api('/api/state');if(!S.pending&&LP&&Date.now()-LP.t<120000)S.pending=LP.p;const p=S.pending;
+ $('top').innerHTML=`<div class="row" style="justify-content:space-between"><div><div class="mut">דוח אחרון</div><b>${S.report?when(S.report.scannedAt):'אין'}</b></div>
+ <button class="p" id="rq" onclick="reqScan()" ${p?'disabled':''}>${p?'ממתין לסוכן…':'בקש סריקה'}</button></div>${p?`<div class="unk" style="margin-top:8px;font-size:13px">בקשה נשלחה ${when(p.at)}. הסוכן ירוץ בבדיקה המתוזמנת הקרובה.</div>`:''}`;
+ $('rep').innerHTML=report(S.report);const c=S.config;$('cmin').value=c.capMin/1e6;$('cmax').value=c.capMax/1e6;$('pos').value=c.position;$('auto').checked=!!c.auto;
+ $('hist').innerHTML=S.hist.length>1?'<b>היסטוריה</b>'+S.hist.slice(1).map(h=>`<button onclick="oldRep('${esc(h.id)}')">${when(h.scannedAt)} · ${esc(h.result)} · ${h.n} נבדקו</button>`).join(''):''}
+ catch(e){$('top').innerHTML='<span class="bad">'+esc(e.message==='unauthorized'?'חסר קוד גישה. פתח את הקישור המלא שנשלח אליך.':e.message)+'</span>'}}
+async function reqScan(){$('rq').disabled=true;try{const r=await api('/api/request',{method:'POST',body:'{}'});LP={p:r.pending,t:Date.now()};load()}catch(e){alert(e.message)}}
+async function saveCfg(){try{await api('/api/config',{method:'POST',body:JSON.stringify({capMin:$('cmin').value*1e6,capMax:$('cmax').value*1e6,position:$('pos').value,auto:$('auto').checked})});$('cst').textContent='נשמר'}catch(e){$('cst').textContent=e.message}}
+async function oldRep(id){try{$('rep').innerHTML=report(await api('/api/report?id='+encodeURIComponent(id)));window.scrollTo(0,0)}catch(e){alert(e.message)}}
+load();setInterval(()=>{if(S&&S.pending)load()},60000);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+</script></body></html>
