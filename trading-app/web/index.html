@@ -1,0 +1,61 @@
+<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0f1318">
+<link rel="manifest" href="/manifest.json"><link rel="icon" href="/icon-192.png"><title>מסחר דמו</title>
+<style>
+:root{--bg:#0f1318;--card:#181e27;--line:#262e3a;--tx:#e8ebf0;--mut:#8c96a5;--up:#2ebd85;--dn:#f6465d;--ac:#3b82f6;--w:#f0b90b}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,sans-serif}
+body{padding:0 14px calc(84px + env(safe-area-inset-bottom));max-width:620px;margin:auto}
+.top{padding:14px 0 6px}.eq{font-size:26px;font-weight:800}.mut{color:var(--mut);font-size:13px}.up{color:var(--up)}.dn{color:var(--dn)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0}
+input,select,textarea,button{font:inherit;color:var(--tx);background:#10151c;border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%}
+label{display:block;margin:10px 0 4px;color:var(--mut);font-size:13px}button{width:auto;cursor:pointer}button.p{background:var(--ac);border:0;color:#fff;font-weight:700}button:disabled{opacity:.5}
+.seg{display:flex;gap:8px}.seg button{flex:1}.seg button.on.L{background:var(--up);border:0;color:#04130c;font-weight:700}.seg button.on.S{background:var(--dn);border:0;color:#fff;font-weight:700}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.row{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.w{color:var(--w);font-size:13px;margin-top:6px}.pill{font-size:12px;font-weight:700;padding:2px 9px;border-radius:99px;background:#262e3a}.pill.L{color:var(--up)}.pill.S{color:var(--dn)}
+nav{position:fixed;bottom:0;left:0;right:0;background:#0b0f14;border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;background:none;border:0;border-radius:0;color:var(--mut);padding:14px 4px}nav button.on{color:#fff;box-shadow:inset 0 2px 0 var(--ac)}
+section{display:none}section.on{display:block}table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:6px 4px;text-align:right}th{color:var(--mut);font-weight:500;font-size:12px}a{color:#7fb0ff}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;font-size:14px;margin-top:8px;direction:ltr;text-align:left}.kv span:nth-child(odd){color:var(--mut)}
+</style></head><body>
+<div class="top"><div class="mut">יתרת דמו (התחלה $450)</div><div class="eq" id="eq">…</div><div class="mut" id="sub"></div></div>
+
+<section id="s-new" class="on"><div class="card">
+<label>מטבע (למשל SOL או SOLUSDT)</label><input id="sym" autocapitalize="characters" placeholder="SOL">
+<label>כיוון</label><div class="seg"><button class="L" id="bL" onclick="side('LONG')">LONG</button><button class="S" id="bS" onclick="side('SHORT')">SHORT</button></div>
+<div class="grid"><div><label>סטופ SL</label><input id="sl" type="number" inputmode="decimal" step="any"></div><div><label>יעד TP (אופציונלי)</label><input id="tp" type="number" inputmode="decimal" step="any"></div></div>
+<div class="grid"><div><label>מקור הרעיון</label><select id="src"><option>Grok</option><option>עצמי</option><option>אחר</option></select></div><div><label>הערה</label><input id="note" maxlength="300" placeholder="למה?"></div></div>
+<div class="row" style="margin-top:12px"><button class="p" id="pv" onclick="preview()">בדוק מול השוק</button><span class="mut" id="msg"></span></div></div>
+<div id="plan"></div></section>
+
+<section id="s-open"><div id="open"></div></section>
+<section id="s-stats"><div id="stats"></div></section>
+<nav><button class="on" data-t="new">רעיון חדש</button><button data-t="open">פתוחות</button><button data-t="stats">סטטיסטיקה</button></nav>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+try{const h=location.hash.match(/key=([^&]+)/);if(h){localStorage.setItem('k',decodeURIComponent(h[1]));history.replaceState(null,'',location.pathname)}}catch{}
+const KEY=(()=>{try{return localStorage.getItem('k')||''}catch{return ''}})();
+const api=(p,b)=>fetch(p,{method:b?'POST':'GET',headers:{'x-key':KEY,'content-type':'application/json'},body:b?JSON.stringify(b):undefined}).then(async r=>{const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j});
+const f=n=>n==null?'-':(+n).toPrecision(+n>=100?7:5).replace(/\.?0+$/,''),m=n=>n==null?'-':`<span dir="ltr">${n>=0?'+':'-'}$${Math.abs(n).toFixed(2)}</span>`,cl=n=>n>=0?'up':'dn',pc=n=>n==null?'-':(n*100).toFixed(0)+'%';
+let SIDE=null,S=null;
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id==='s-'+b.dataset.t));load()});
+function side(s){SIDE=s;$('bL').classList.toggle('on',s==='LONG');$('bS').classList.toggle('on',s==='SHORT')}
+const body=()=>({sym:$('sym').value,side:SIDE,sl:$('sl').value,tp:$('tp').value,source:$('src').value,note:$('note').value});
+async function preview(){$('msg').textContent='בודק…';$('plan').innerHTML='';try{const {plan:p}=await api('/api/preview',body());$('msg').textContent='';
+ $('plan').innerHTML=`<div class="card"><div class="row"><b>${esc(p.sym)} <span class="pill ${p.side==='LONG'?'L':'S'}">${p.side}</span></b><span class="mut">סיכון $${p.riskUsd.toFixed(2)} (1.5%)</span></div>
+ <div class="kv"><span>כניסה</span><span>${f(p.entry)}</span><span>SL</span><span>${f(p.sl)}</span><span>TP</span><span>${f(p.tp)}</span><span>R:R</span><span>${p.rr==null?'-':p.rr.toFixed(2)}</span><span>מינוף</span><span>${p.leverage.toFixed(2)}x</span><span>ספרד / סליפג'</span><span>${p.spreadPct.toFixed(3)}% / ${p.slipPct==null?'?':p.slipPct.toFixed(3)+'%'}</span><span>עמלות</span><span>$${p.feeUsd.toFixed(2)}</span></div>
+ ${p.warnings.map(w=>`<div class="w">⚠ ${esc(w)}</div>`).join('')}<div class="row" style="margin-top:12px"><button class="p" onclick="openIt()">פתח עסקת דמו</button><span class="mut">דמו בלבד: אין כסף אמיתי</span></div></div>`}
+ catch(e){$('msg').textContent='';$('plan').innerHTML=`<div class="card dn">${esc(e.message)}</div>`}}
+async function openIt(){try{await api('/api/trade',body());$('plan').innerHTML='<div class="card up">נפתחה עסקת דמו</div>';$('sym').value=$('sl').value=$('tp').value=$('note').value='';await load()}catch(e){$('plan').innerHTML=`<div class="card dn">${esc(e.message)}</div>`}}
+async function closeIt(id){if(!confirm('לסגור את העסקה במחיר השוק?'))return;try{await api('/api/close',{id});load()}catch(e){alert(e.message)}}
+const why={sl:'SL',tp:'TP',manual:'ידני',time:'פג זמן'};
+function render(){const s=S;$('eq').innerHTML=`$${s.equity.toFixed(2)}`;$('sub').innerHTML=`<span class="${cl(s.equity-s.start)}">${m(s.equity-s.start)} סגור</span> · <span class="${cl(s.openPnl)}">${m(s.openPnl)} פתוח</span>`;
+ $('open').innerHTML=s.open.length?s.open.map(t=>`<div class="card"><div class="row"><b>${esc(t.sym)} <span class="pill ${t.side==='LONG'?'L':'S'}">${t.side}</span> <span class="mut">${esc(t.source)}</span></b><b class="${cl(t.upnl??0)}">${m(t.upnl)}</b></div>
+  <div class="kv"><span>כניסה</span><span>${f(t.entry)}</span><span>עכשיו</span><span>${f(t.last)}</span><span>SL</span><span>${f(t.sl)}</span><span>TP</span><span>${f(t.tp)}</span></div>${t.note?`<div class="mut" style="margin-top:6px">${esc(t.note)}</div>`:''}
+  <div class="row" style="margin-top:10px"><a href="https://www.tradingview.com/chart/?symbol=MEXC:${esc(t.sym)}" target="_blank" rel="noopener noreferrer">גרף TradingView</a><button onclick="closeIt(${+t.id})">סגור</button></div></div>`).join(''):'<div class="card mut">אין עסקאות פתוחות.</div>';
+ const row=(n,x)=>`<tr><td>${esc(n)}</td><td>${x.n}</td><td>${pc(x.winRate)}</td><td>${x.avgR==null?'-':x.avgR.toFixed(2)}</td><td class="${cl(x.pnl)}">${m(x.pnl)}</td></tr>`;
+ $('stats').innerHTML=`<div class="card"><b>ביצועים לפי מקור</b><table><tr><th>מקור</th><th>עסקאות</th><th>הצלחה</th><th>R ממוצע</th><th>רווח</th></tr>${row('הכל',s.stats)}${Object.entries(s.bySource).map(([k,v])=>row(k,v)).join('')}</table>
+ <div class="w">${s.stats.n<30?'פחות מ-30 עסקאות: אין עדיין מסקנה. אל תשנה אסטרטגיה לפי מדגם קטן.':'מדגם גדול מספיק להשוואה בין מקורות.'}</div></div>
+ <div class="card"><b>היסטוריה</b>${s.closed.length?`<table><tr><th>מטבע</th><th>מקור</th><th>סיום</th><th>רווח</th><th>R</th></tr>${s.closed.map(t=>`<tr><td>${esc(t.sym.replace('USDT',''))} ${t.side==='LONG'?'↑':'↓'}</td><td>${esc(t.source)}</td><td>${why[t.reason]||esc(t.reason)}</td><td class="${cl(t.pnl)}">${m(t.pnl)}</td><td>${t.r.toFixed(2)}</td></tr>`).join('')}</table>`:'<div class="mut">עוד אין עסקאות סגורות.</div>'}</div>`}
+async function load(){try{S=await api('/api/state');render()}catch(e){$('eq').innerHTML='<span class="dn" style="font-size:15px">'+esc(e.message==='unauthorized'?'חסר קוד גישה. פתח את הקישור המלא שנשלח אליך.':e.message)+'</span>'}}
+load();setInterval(()=>{if(document.visibilityState==='visible')load()},15000);if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+</script></body></html>
