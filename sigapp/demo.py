@@ -32,7 +32,13 @@ class Demo:
             raise RuntimeError(f"{r.get('retCode')} {r.get('retMsg')}")
         return r["result"]
 
+    def _demo_only(self):
+        host = str(self.c.base_url).split("://", 1)[-1].split("/", 1)[0]
+        if host != "api-demo.bybit.com":
+            raise RuntimeError("this module only talks to the Bybit demo host")
+
     def post(self, path, body, ok=(0,)):
+        self._demo_only()
         b = json.dumps(body)
         r = self.c.post(path, content=b, headers=self._hdr(b)).json()
         if r.get("retCode") not in ok:
@@ -69,6 +75,7 @@ class Demo:
 
     def open(self, s, qty, lev):
         """s = signal row. Market order with exchange-side stop-loss and take-profit."""
+        self._demo_only()
         if s["status"] != "active":
             raise ValueError("האיתות כבר נסגר")
         if s["market"] == "spot" and s["side"] < 0:

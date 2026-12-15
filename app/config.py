@@ -46,7 +46,8 @@ MAKER = float(env("FEE_MAKER", "0.0002"))
 SLIP = float(env("SLIPPAGE", "0.0002"))
 FUNDING_8H = float(env("FUNDING_8H", "0.0001"))
 
-# Live trading is OFF unless explicitly enabled AND keys are present
+# Live trading is OFF unless every condition in order_gate() passes. Reading the flag at
+# import time is not enough: order_gate() re-reads the environment on every order.
 LIVE_ENABLED = env("BYBIT_LIVE_ENABLED", "false").lower() == "true"
 BYBIT_ENV = env("BYBIT_ENV", "demo")                # demo | mainnet | testnet
 BYBIT_KEY = env("BYBIT_API_KEY", "")
@@ -54,3 +55,48 @@ BYBIT_SECRET = env("BYBIT_API_SECRET", "")
 REST_BASE = {"mainnet": "https://api.bybit.com", "demo": "https://api-demo.bybit.com",
              "testnet": "https://api-testnet.bybit.com"}
 WS_PUBLIC = "wss://stream.bybit.com/v5/public/linear"
+
+DEMO_CONFIRM = "DEMO_ORDERS_ONLY"
+MAINNET_CONFIRM = "I_ACCEPT_REAL_MONEY_LOSS"
+MAINNET_ARM = "ARMED"
+_HOSTS = {"mainnet": "api.bybit.com", "demo": "api-demo.bybit.com", "testnet": "api-testnet.bybit.com"}
+
+
+def _host(base):
+    return str(base or "").split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0]
+
+
+def order_gate(base_url=None):
+    """Return (allowed, reason). Default is paper: no order leaves this process.
+
+    Demo or testnet orders need BYBIT_LIVE_ENABLED=true, matching BYBIT_ENV, both API keys,
+    and BYBIT_LIVE_CONFIRM=DEMO_ORDERS_ONLY.
+    Real-money (mainnet) orders need those plus BYBIT_ENV=mainnet, the mainnet host,
+    BYBIT_LIVE_CONFIRM=I_ACCEPT_REAL_MONEY_LOSS, and BYBIT_LIVE_ARM=ARMED.
+    A mismatch between the host and BYBIT_ENV is always refused.
+    """
+    if os.environ.get("BYBIT_LIVE_ENABLED", "false").strip().lower() != "true":
+        return False, "live orders are off (BYBIT_LIVE_ENABLED is not true)"
+    key = os.environ.get("BYBIT_API_KEY", "").strip()
+    secret = os.environ.get("BYBIT_API_SECRET", "").strip()
+    if not key or not secret:
+        return False, "live orders need BYBIT_API_KEY and BYBIT_API_SECRET"
+    env_name = os.environ.get("BYBIT_ENV", "demo").strip().lower()
+    confirm = os.environ.get("BYBIT_LIVE_CONFIRM", "")
+    arm = os.environ.get("BYBIT_LIVE_ARM", "")
+    if base_url is None:
+        base_url = REST_BASE.get(env_name, "")
+    host = _host(base_url)
+    if env_name == "mainnet" or host == _HOSTS["mainnet"]:
+        if env_name != "mainnet" or host != _HOSTS["mainnet"]:
+            return False, "refusing real-money orders: BYBIT_ENV and the API host disagree"
+        if confirm != MAINNET_CONFIRM or arm != MAINNET_ARM:
+            return False, "real-money orders need BYBIT_LIVE_CONFIRM and BYBIT_LIVE_ARM"
+        return True, "mainnet armed"
+    if env_name not in ("demo", "testnet"):
+        return False, "BYBIT_ENV must be demo, testnet, or mainnet"
+    if host != _HOSTS[env_name]:
+        return False, "refusing orders: API host does not match BYBIT_ENV"
+    if confirm != DEMO_CONFIRM:
+        return False, "demo orders need BYBIT_LIVE_CONFIRM=DEMO_ORDERS_ONLY"
+    return True, "demo armed"

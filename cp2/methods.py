@@ -48,7 +48,8 @@ def hourly(coin):
 # ── 1. Trend Rider (proven) ───────────────────────────────────────────────────────────────────────────────────────
 def rider(coin, d1=None):
     """Signal on the last closed day: close above the 30-day high and above EMA50 → long (mirror for short).
-    Stop 2×ATR, then trailed along the 20-day channel. Returns dict or None."""
+    Stop 2×ATR (at least 0.4%). The paper book fills this close, trails the 20-day channel, and moves the
+    stop to entry the day after +1R — see cp2/RIDER.md. Returns dict or None."""
     d1 = d1 if d1 is not None else daily(coin)
     p = RIDER
     if d1 is None or len(d1) < 60:

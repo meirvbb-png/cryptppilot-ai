@@ -37,9 +37,14 @@ def _local(request):
     return host in ("127.0.0.1", "::1", "localhost") and not any(h in request.headers for h in PROXY_HEADERS)
 
 
+def _same(a, b):
+    a, b = str(a), str(b)
+    return len(a) == len(b) and hmac.compare_digest(a, b)
+
+
 def _authed(request):
-    tok = request.headers.get("x-token") or request.cookies.get("sigtoken") or request.query_params.get("token") or ""
-    return _local(request) or hmac.compare_digest(tok, C.TOKEN)
+    tok = request.headers.get("x-token") or request.cookies.get("sigtoken") or ""
+    return _local(request) or _same(tok, C.TOKEN)
 
 
 @app.middleware("http")
@@ -52,7 +57,7 @@ async def auth(request: Request, call_next):
 @app.post("/api/login")
 async def login(request: Request):
     b = await request.json()
-    if not hmac.compare_digest(str(b.get("token", "")), C.TOKEN):
+    if not _same(b.get("token", ""), C.TOKEN):
         await asyncio.sleep(1)                           # slow down guessing
         raise HTTPException(401, "wrong code")
     r = JSONResponse({"ok": True})
@@ -61,11 +66,10 @@ async def login(request: Request):
 
 
 @app.get("/")
-def index(request: Request, token: str = ""):
-    if token and hmac.compare_digest(token, C.TOKEN):   # link with ?token=...: remember it and hide it from the address bar
-        r = RedirectResponse("/", status_code=303)
-        r.set_cookie("sigtoken", C.TOKEN, max_age=365 * 86400, httponly=True, samesite="lax", secure=not _local(request))
-        return r
+def index(request: Request):
+    # Do not accept the access code from the query string. POST /api/login sets the cookie.
+    if "token" in request.query_params:
+        return RedirectResponse("/", status_code=303)
     return FileResponse(STATIC / "index.html")
 
 

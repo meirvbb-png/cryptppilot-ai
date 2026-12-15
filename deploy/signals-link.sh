@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Secure https link to the signals app on this tablet (Cloudflare quick tunnel). The app asks for the access code
-# printed below; the full link already contains it - share it only with yourself. Stop: Ctrl+C (or close Termux).
+# Secure https link to the signals app on this tablet (Cloudflare quick tunnel). Type the access code
+# into the login form. Do not put it in the URL. Stop: Ctrl+C (or close Termux).
 # Run in Termux:  bash -c "$(curl -fsSL https://raw.githubusercontent.com/meirvbb-png/cryptppilot-ai/claude/computer-check-optimization-l2lweg/deploy/signals-link.sh)"
 command -v cloudflared >/dev/null || pkg install -y cloudflared >/dev/null 2>&1
 TOK="$PREFIX/var/lib/proot-distro/containers/debian/rootfs/root/cryptppilot-ai/signals_data/token.txt"
@@ -11,10 +11,10 @@ echo "Opening the secure link... (keep this window open)"
 cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8100 2>&1 | grep --line-buffered -o 'https://[a-z0-9-]*\.trycloudflare\.com' | while read -r u; do
   echo
   echo "=================================================================="
-  echo "  Signals app link (opens directly):"
-  echo "  $u/?token=$CODE"
+  echo "  Signals app link:"
+  echo "  $u"
   echo
-  echo "  Access code (if asked):  $CODE"
+  echo "  Access code (type it into the form, do not add it to the link):  $CODE"
   echo "=================================================================="
   echo "  (works while this window is open; a new link each time)"
 done

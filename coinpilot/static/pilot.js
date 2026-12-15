@@ -11,8 +11,15 @@ const ago = t => { const m = Math.round((Date.now() / 1000 - t) / 60); return m 
 const ADV = { alpha: "📐 AlphaTrend", rider: "📅 רוכב יומי" };
 const KIND = { open: "🟢", close: "🏁", risk: "🛡️", skip: "↩️", agent: "🤖" };
 
-async function api(path, opt) {
+async function api(path, opt, retry) {
   const r = await fetch(path, opt);
+  if (r.status === 401 && !retry) {
+    const code = window.prompt("קוד גישה (נשמר בעוגייה, לא בכתובת)");
+    if (!code) throw new Error("צריך קוד גישה");
+    const lr = await fetch("/api/login", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: code }) });
+    if (!lr.ok) throw new Error("קוד שגוי");
+    return api(path, opt, true);
+  }
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status);
   return r.json();
 }

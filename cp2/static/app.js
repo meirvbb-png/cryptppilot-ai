@@ -13,8 +13,25 @@ const BOOKN = { swing: "בוט סווינג", quick: "בוט מהיר (ניסו�
 
 const S = { tab: "home", scanF: "best", bookT: "me", home: null, chat: [], chart: null, coin: "BTC", tf: "1h", lines: [] };
 
-async function api(path, opt) {
+function askCode() {
+  return new Promise((resolve) => {
+    const el = document.createElement("div");
+    el.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;z-index:80;padding:16px";
+    el.innerHTML = `<form class="card" style="width:min(360px,100%)"><h2>קוד גישה</h2><p class="sub">הקוד נשמר בעוגייה. הוא לא נכנס לכתובת.</p><input id="code" autocomplete="current-password" style="width:100%;margin:8px 0"><button class="btn pri" type="submit">כניסה</button></form>`;
+    document.body.appendChild(el);
+    const input = el.querySelector("#code");
+    input.focus();
+    el.querySelector("form").onsubmit = (e) => { e.preventDefault(); const v = input.value.trim(); el.remove(); resolve(v); };
+  });
+}
+async function api(path, opt, retry) {
   const r = await fetch("/api" + path, Object.assign({ credentials: "same-origin" }, opt || {}));
+  if (r.status === 401 && !retry) {
+    const code = await askCode();
+    const lr = await fetch("/api/login", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: code }) });
+    if (!lr.ok) { toast("קוד שגוי"); throw new Error("צריך קוד גישה"); }
+    return api(path, opt, true);
+  }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || ("שגיאה " + r.status));
   return j;

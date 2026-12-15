@@ -21,5 +21,5 @@ the live Bybit scanner is idle — the analyzer itself runs on MEXC + Fear&Greed
    and `public=true`. The volume + sqlite_paths come from ample.toml.
 
 ## Access
-`https://cryptopilot-signals.ample.run/?token=<SIG_TOKEN>` — the token is baked
-into the link; keep it private. Change it by redeploying with a new SIG_TOKEN.
+Open the app URL and POST the access code to `/api/login` (the page does this from the login form).
+Do not put `SIG_TOKEN` in the query string. Change it by redeploying with a new `SIG_TOKEN`.

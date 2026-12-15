@@ -99,8 +99,10 @@ def test_access_code_required_from_outside():
     assert c.post("/api/login", json={"token": C.TOKEN}).status_code == 200      # sets the cookie
     assert c.get("/api/stats").status_code == 200
     c2 = TestClient(SV.app, base_url="https://testserver")
-    r = c2.get("/?token=" + C.TOKEN, follow_redirects=False)                   # link with the code
-    assert r.status_code == 303 and "sigtoken" in r.headers.get("set-cookie", "")
+    r = c2.get("/?token=" + C.TOKEN, follow_redirects=False)                   # query token is ignored
+    assert r.status_code == 303 and "sigtoken" not in r.headers.get("set-cookie", "")
+    assert c2.get("/api/stats").status_code == 401
+    assert c2.post("/api/login", json={"token": C.TOKEN}).status_code == 200
     assert c2.get("/api/stats").status_code == 200
     assert TestClient(SV.app).get("/").status_code == 200                       # the page itself loads (login screen)
 

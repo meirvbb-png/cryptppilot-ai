@@ -70,25 +70,38 @@ def _local(request):
     return host in ("127.0.0.1", "::1", "localhost") and not any(h in request.headers for h in PROXY)
 
 
+def _same(a, b):
+    a, b = str(a), str(b)
+    return len(a) == len(b) and hmac.compare_digest(a, b)
+
+
 def _authed(request):
-    tok = request.headers.get("x-token") or request.cookies.get("cptoken") or request.query_params.get("token") or ""
-    return _local(request) or hmac.compare_digest(tok, C.TOKEN)
+    tok = request.headers.get("x-token") or request.cookies.get("cptoken") or ""
+    return _local(request) or _same(tok, C.TOKEN)
 
 
 @app.middleware("http")
 async def auth(request: Request, call_next):
     p = request.url.path
-    if p.startswith("/api") and p not in ("/api/ping", "/api/health") and not _authed(request):
+    if p.startswith("/api") and p not in ("/api/ping", "/api/health", "/api/login") and not _authed(request):
         return JSONResponse({"error": "access code required"}, status_code=401)
     return await call_next(request)
 
 
+@app.post("/api/login")
+async def login(request: Request):
+    body = await request.json()
+    if not _same(body.get("token", ""), C.TOKEN):
+        return JSONResponse({"error": "wrong code"}, status_code=401)
+    r = JSONResponse({"ok": True})
+    r.set_cookie("cptoken", C.TOKEN, max_age=365 * 86400, httponly=True, samesite="lax", secure=not _local(request))
+    return r
+
+
 @app.get("/")
-def index(request: Request, token: str = ""):
-    if token and hmac.compare_digest(token, C.TOKEN):
-        r = RedirectResponse("/", status_code=303)
-        r.set_cookie("cptoken", C.TOKEN, max_age=365 * 86400, httponly=True, samesite="lax", secure=not _local(request))
-        return r
+def index(request: Request):
+    if "token" in request.query_params:
+        return RedirectResponse("/", status_code=303)
     return FileResponse(STATIC / "index.html")
 
 

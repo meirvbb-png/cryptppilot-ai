@@ -89,7 +89,8 @@ chmod +x "$HOME/.termux/boot/coinpilot-boot.sh" 2>/dev/null || true
 
 echo "=================================================================="
 echo "  ✅ CoinPilot עולה על הטבלט — כל הסוכנים עם נתונים מלאים (כולל 🐋)."
-echo "  פתח בדפדפן:  http://localhost:$PORT/?token=$TOKEN"
+echo "  פתח בדפדפן:  http://localhost:$PORT"
+echo "  קוד גישה (להקליד בטופס, לא להוסיף לכתובת):  $TOKEN"
 echo "  🔁 עדכון אוטומטי + הפעלה-בעלייה (Termux:Boot) פעילים."
 echo "     ל-Termux:Boot: התקן פעם אחת את האפליקציה החינמית (F-Droid) ופתח אותה."
 echo "  השאר את החלון פתוח. לעצור: Ctrl+C."

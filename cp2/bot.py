@@ -1,6 +1,7 @@
-"""The two bots. swing: Trend Rider on the daily close (proven). quick: the scanner's momentum rule (experimental)."""
+"""The two bots. swing: Trend Rider (the +63R rule, see rider_exec.py). quick: experimental momentum."""
 import time
 from . import methods as M, book as B, scanner as S, db
+from . import risk
 
 
 def enabled(name):
@@ -8,7 +9,7 @@ def enabled(name):
 
 
 def run_quick():
-    if not enabled("quick"):
+    if not enabled("quick") or risk.state("quick")["killed"]:
         return
     q = M.QUICK
     opened = {t["coin"] for t in B.positions("quick")}
@@ -23,7 +24,7 @@ def run_quick():
         db.put(key, d["ts"])
         p = d["plan"]
         try:
-            B.open_trade("quick", "quick", c, p["side"], p["sl"], p["tp3"], q["risk_pct"], p["lev"], q["max_h"],
+            B.open_trade("quick", "quick", c, p["side"], p["sl"], p["tp3"], risk.trade_risk("quick"), p["lev"], q["max_h"],
                          note="; ".join(d["why"][:3]))
             opened.add(c)
         except Exception as e:
@@ -33,31 +34,38 @@ def run_quick():
 
 
 def run_swing():
+    """One pass per closed daily bar. The fill is that bar's close; the stop is checked from the next day
+    onward (research/cp2_methods.py walk). The channel trail and +1R break-even run inside book.track."""
     r = M.RIDER
-    open_sw = {t["coin"]: t for t in B.positions("swing")}
+    blocked = (not enabled("swing")) or risk.state("swing")["killed"]
+    longs = shorts = 0
     for c in M.UNIVERSE:
         try:
             d1 = M.daily(c)
             if d1 is None or len(d1) < 60:
                 continue
+            db.save_frame_days(c, d1)
+            s = M.rider(c, d1)
+            if s and s["side"] > 0:
+                longs += 1
+            elif s and s["side"] < 0:
+                shorts += 1
             day = int(d1.index[-1].timestamp())
             if db.get("rday_" + c) == day:
                 continue
-            t = open_sw.get(c)
-            if t:                                               # trail the stop along the 20-day channel
-                tr = M.rider_trail(c, t["side"], d1)
-                if tr and (t["side"] > 0 and tr > t["sl"] or t["side"] < 0 and tr < t["sl"]):
-                    B.move_stop(t["id"], tr)
-                    db.event("trail", c, f"בוט סווינג: הסטופ של {c} עלה ל-{tr:.6g} (ערוץ 20 יום)" if t["side"] > 0 else
-                             f"בוט סווינג: הסטופ של {c} ירד ל-{tr:.6g} (ערוץ 20 יום)")
-            elif enabled("swing"):
-                s = M.rider(c, d1)
-                if s and s["side"]:
-                    B.open_trade("swing", "rider", c, s["side"], s["sl"], None, r["risk_pct"], r["lev"], r["max_days"] * 24,
-                                 note=("סגירה יומית מעל שיא 30 יום ומעל EMA50" if s["side"] > 0 else "סגירה יומית מתחת לשפל 30 יום ומתחת ל-EMA50"))
+            held = {t["coin"] for t in B.positions("swing")}
+            if s and s["side"] and c not in held:
+                if blocked:
+                    db.log_event("risk", "skip", c, "איתות רוכב יומי דולג: הבוט כבוי או שמתג החירום פעיל", book="swing")
+                else:
+                    B.open_trade("swing", "rider", c, s["side"], s["sl"], None, risk.trade_risk("rider"), r["lev"],
+                                 r["max_days"] * 24, entry=s["close"], opened_at=s["day"] + 86400,
+                                 note=("סגירה יומית מעל שיא 30 יום ומעל EMA50" if s["side"] > 0 else
+                                       "סגירה יומית מתחת לשפל 30 יום ומתחת ל-EMA50"))
             db.put("rday_" + c, day)
         except Exception as e:
-            db.event("info", c, f"בוט סווינג: שגיאה ב-{c}: {e}")
+            db.log_event("system", "error", c, f"בוט סווינג: שגיאה ב-{c}: {e}")
+    db.put("rider_pulse", dict(long=longs, short=shorts, ts=time.time()))
 
 
 def watchlist():
