@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>CoinPilot desk</title>
+<meta name="theme-color" content="#070b14">
+<link rel="stylesheet" href="/static/desk.css?v=1">
+</head>
+<body>
+<header class="top">
+  <div class="brand">CoinPilot <span>desk</span><em id="mode">paper</em></div>
+  <div class="sum" id="sum"></div>
+  <a class="ghost" href="/">App</a>
+</header>
+<div id="banner" class="banner" hidden></div>
+<div class="layout">
+  <section class="charts" id="charts" aria-label="Charts"></section>
+  <aside class="side">
+    <section>
+      <h2>Agents</h2>
+      <div id="agents" class="agents"></div>
+    </section>
+    <section>
+      <h2>Paper positions</h2>
+      <div id="positions"></div>
+    </section>
+    <section>
+      <h2>Action feed</h2>
+      <div id="feed" class="feed"></div>
+    </section>
+    <section>
+      <h2>Explain</h2>
+      <p class="hint">Read only. This box cannot place, change, or close an order.</p>
+      <div id="msgs" class="msgs"></div>
+      <form id="ask">
+        <input id="q" maxlength="500" placeholder="Ask what the agents are doing" autocomplete="off">
+        <button type="submit">Send</button>
+      </form>
+    </section>
+  </aside>
+</div>
+<div id="login" class="login" hidden>
+  <form class="card" id="login-form">
+    <h2>Access code</h2>
+    <p class="hint">The code stays in a cookie. It is not put in the address.</p>
+    <input id="code" autocomplete="current-password">
+    <button type="submit">Enter</button>
+    <p id="login-err" class="bad" hidden></p>
+  </form>
+</div>
+<script src="/static/lwc.js?v=4"></script>
+<script src="/static/desk.js?v=1"></script>
+</body>
+</html>
