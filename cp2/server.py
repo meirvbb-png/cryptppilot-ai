@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from coinpilot import config as C, data as X
-from . import db, book as B, scanner as S, bot, agent as A, methods as M
+from . import db, book as B, scanner as S, bot, agent as A, methods as M, desk, monitor, risk as risk_mod
 
 log = logging.getLogger("cp2")
 ROOT = Path(__file__).resolve().parent
@@ -31,6 +31,7 @@ async def _loop():
                 await asyncio.to_thread(bot.run_swing)
         except Exception as e:
             log.warning("loop: %s", e)
+            monitor.capture(e)
         await asyncio.sleep(20)
 
 
@@ -41,7 +42,13 @@ async def lifespan(app):
             db.put("born_" + b, time.time()); db.put("start_" + b, 1000.0)
     if not db.get("hello"):
         db.put("hello", True)
-        db.event("info", "", "ברוך הבא ל-CoinPilot 2: בוט סווינג (מוכח), בוט מהיר (ניסוי), התיק שלך, סורק וסוכן. הכל דמו.")
+        db.event("info", "", "ברוך הבא ל-CoinPilot 2. הכל דמו: בוט סווינג, בוט מהיר (ניסוי), התיק שלך.")
+    monitor.init()
+    try:
+        await asyncio.to_thread(B.reconcile)
+    except Exception as e:
+        log.warning("reconcile: %s", e)
+        monitor.capture(e)
     task = asyncio.create_task(_loop())
     try:
         yield
@@ -62,11 +69,21 @@ def _local(r):
 @app.middleware("http")
 async def auth(request: Request, call_next):
     p = request.url.path
-    if p.startswith("/api") and p not in ("/api/ping", "/api/health"):
-        tok = request.headers.get("x-token") or request.cookies.get("cptoken") or request.query_params.get("token") or ""
+    if p.startswith("/api") and p not in ("/api/ping", "/api/health", "/api/login"):
+        tok = request.headers.get("x-token") or request.cookies.get("cptoken") or ""
         if not (_local(request) or hmac.compare_digest(tok, C.TOKEN)):
             return JSONResponse({"error": "צריך קוד גישה"}, status_code=401)
     return await call_next(request)
+
+
+@app.post("/api/login")
+async def login(request: Request):
+    body = await request.json()
+    if not hmac.compare_digest(str(body.get("token", "")), C.TOKEN):
+        return JSONResponse({"error": "קוד שגוי"}, status_code=401)
+    r = JSONResponse({"ok": True})
+    r.set_cookie("cptoken", C.TOKEN, max_age=365 * 86400, httponly=True, samesite="lax", secure=not _local(request))
+    return r
 
 
 def bad(e):
@@ -74,11 +91,10 @@ def bad(e):
 
 
 @app.get("/")
-def index(request: Request, token: str = ""):
-    if token and hmac.compare_digest(token, C.TOKEN):
-        r = RedirectResponse("/", status_code=303)
-        r.set_cookie("cptoken", C.TOKEN, max_age=365 * 86400, httponly=True, samesite="lax", secure=not _local(request))
-        return r
+def index(request: Request):
+    # Old links put the access code in ?token=. Drop it from the address bar and do not accept it.
+    if "token" in request.query_params:
+        return RedirectResponse("/", status_code=303)
     return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
 
@@ -205,9 +221,24 @@ async def ask(req: Request):
     return await asyncio.to_thread(A.ask, q, j.get("hist") or [])
 
 
+@app.get("/api/desk")
+def desk_view(n: int = 80):
+    """Positions, equity, risk state, agent status, and the action feed. No UI."""
+    return desk.payload(n)
+
+
+@app.post("/api/risk/{book}/resume")
+def risk_resume(book: str):
+    if book not in B.BOOKS:
+        return bad("אין תיק כזה")
+    eq = B.account(book)["equity"]
+    risk_mod.resume(book, eq)
+    return dict(ok=True, account=B.account(book))
+
+
 @app.get("/api/events")
 def events(n: int = 60):
-    return dict(rows=db.q("SELECT * FROM events ORDER BY id DESC LIMIT ?", (n,)))
+    return dict(rows=db.recent_events(n))
 
 
 @app.post("/api/events/seen")

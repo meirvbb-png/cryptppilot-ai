@@ -68,8 +68,10 @@ class Bot:
     def set_mode(self, mode):
         if mode not in MODES:
             raise ValueError("mode")
-        if mode == "live" and not (C.LIVE_ENABLED and C.BYBIT_KEY and C.BYBIT_SECRET and self.broker_live):
-            raise PermissionError("מצב חי כבוי: נדרש BYBIT_LIVE_ENABLED=true ומפתחות API בקובץ .env")
+        if mode == "live":
+            ok, why = C.order_gate()
+            if not ok or self.broker_live is None:
+                raise PermissionError("מצב חי כבוי: " + (why if not ok else "אין חיבור לבורסה"))
         if self.open_trades():
             raise RuntimeError("יש עסקאות פתוחות - סגור אותן לפני החלפת מצב")
         db.x("UPDATE bots SET mode=? WHERE id=?", (mode, self.id))

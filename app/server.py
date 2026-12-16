@@ -1,10 +1,10 @@
 """FastAPI server: JSON API + the mobile web app. Listens on 0.0.0.0 (see README for phone access)."""
-import asyncio, logging, time
+import asyncio, hmac, logging, time
 from contextlib import asynccontextmanager
 from pathlib import Path
 import numpy as np, pandas as pd
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from . import config as C, db
 from .market import BarStore
@@ -65,11 +65,11 @@ app = FastAPI(lifespan=lifespan, title="CryptoPilot Bots")
 
 @app.middleware("http")
 async def auth(request: Request, call_next):
-    if C.APP_TOKEN and request.url.path.startswith("/api") and request.url.path != "/api/ping":
-        tok = request.headers.get("x-token") or request.cookies.get("token") or request.query_params.get("token")
-        if tok != C.APP_TOKEN:
+    if C.APP_TOKEN and request.url.path.startswith("/api") and request.url.path not in ("/api/ping", "/api/login"):
+        tok = request.headers.get("x-token") or request.cookies.get("token") or ""
+        if not (len(tok) == len(C.APP_TOKEN) and hmac.compare_digest(tok, C.APP_TOKEN)):
             return JSONResponse({"error": "נדרש קוד גישה"}, status_code=401)
-    if "engine" not in S and request.url.path.startswith("/api") and request.url.path != "/api/ping":
+    if "engine" not in S and request.url.path.startswith("/api") and request.url.path not in ("/api/ping", "/api/login"):
         return JSONResponse({"error": "המערכת נטענת (מוריד היסטוריה)…", "loading": True,
                              "msg": S.get("store").status if S.get("store") else {}}, status_code=503)
     return await call_next(request)
@@ -288,8 +288,23 @@ def _404():
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
+@app.post("/api/login")
+async def login(request: Request):
+    if not C.APP_TOKEN:
+        return JSONResponse({"ok": True, "open": True})
+    body = await request.json()
+    got = str(body.get("token", ""))
+    if not (len(got) == len(C.APP_TOKEN) and hmac.compare_digest(got, C.APP_TOKEN)):
+        return JSONResponse({"error": "קוד שגוי"}, status_code=401)
+    r = JSONResponse({"ok": True})
+    r.set_cookie("token", C.APP_TOKEN, max_age=365 * 86400, httponly=True, samesite="lax")
+    return r
+
+
 @app.get("/")
-def index():
+def index(request: Request):
+    if "token" in request.query_params:
+        return RedirectResponse("/", status_code=303)
     return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
 

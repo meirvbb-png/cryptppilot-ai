@@ -1,0 +1,14 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = ["pinelab", "toolscout", "research"]
+
+[tool.ruff.lint]
+# The trading code is compact (several statements per line). Lint for
+# syntax errors and undefined names, not a reformat of the existing style.
+select = ["E9", "F"]
+ignore = ["F401", "F841"]

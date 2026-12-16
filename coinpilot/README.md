@@ -8,7 +8,7 @@
 ## הרצה מקומית
 ```bash
 pip install -r coinpilot/requirements.txt
-CP_TOKEN=secret python -m coinpilot.main      # http://localhost:8300/?token=secret
+CP_TOKEN=secret python -m coinpilot.main      # http://localhost:8300  — enter the code in the login form, not in the URL
 ```
 
 ## משתני סביבה

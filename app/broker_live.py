@@ -1,7 +1,7 @@
 """Bybit v5 REST broker for LIVE mode (also works with Bybit's own demo account: BYBIT_ENV=demo).
 Safety: refuses to run if the API key has withdrawal permission; one-way mode, market entry with
 exchange-side Stop-Loss (market) and Take-Profit (limit) attached to the order."""
-import hashlib, hmac, json, logging, time
+import hashlib, hmac, json, logging, os, time
 import httpx
 from . import config as C, db
 
@@ -9,15 +9,29 @@ log = logging.getLogger("live")
 
 
 class LiveBroker:
-    def __init__(self):
-        self.base = C.REST_BASE[C.BYBIT_ENV]
-        self.c = httpx.Client(base_url=self.base, timeout=15)
+    def __init__(self, transport=None):
+        env_name = os.environ.get("BYBIT_ENV", "demo").strip().lower()
+        if env_name not in C.REST_BASE:
+            env_name = "demo"
+        self.base = C.REST_BASE[env_name]
+        self.c = httpx.Client(base_url=self.base, timeout=15, transport=transport)
         self.ok = False; self.reason = ""
 
+    def _creds(self):
+        return os.environ.get("BYBIT_API_KEY", ""), os.environ.get("BYBIT_API_SECRET", "")
+
+    def _guard(self):
+        ok, why = C.order_gate(str(self.c.base_url))
+        if not ok:
+            self.ok = False
+            self.reason = why
+        return ok, why
+
     def _sign(self, payload):
+        key, secret = self._creds()
         ts = str(int(time.time() * 1000)); rw = "5000"
-        sig = hmac.new(C.BYBIT_SECRET.encode(), (ts + C.BYBIT_KEY + rw + payload).encode(), hashlib.sha256).hexdigest()
-        return {"X-BAPI-API-KEY": C.BYBIT_KEY, "X-BAPI-SIGN": sig, "X-BAPI-TIMESTAMP": ts,
+        sig = hmac.new(secret.encode(), (ts + key + rw + payload).encode(), hashlib.sha256).hexdigest()
+        return {"X-BAPI-API-KEY": key, "X-BAPI-SIGN": sig, "X-BAPI-TIMESTAMP": ts,
                 "X-BAPI-RECV-WINDOW": rw, "Content-Type": "application/json"}
 
     def get(self, path, **params):
@@ -28,6 +42,9 @@ class LiveBroker:
         return r["result"]
 
     def post(self, path, body, ok_codes=(0,)):
+        ok, why = self._guard()
+        if not ok:
+            raise RuntimeError(why)
         b = json.dumps(body)
         r = self.c.post(path, content=b, headers=self._sign(b)).json()
         if r.get("retCode") not in ok_codes:
@@ -35,9 +52,10 @@ class LiveBroker:
         return r.get("result", {})
 
     def check(self):
-        """Verify keys and that the key CANNOT withdraw."""
-        if not (C.LIVE_ENABLED and C.BYBIT_KEY and C.BYBIT_SECRET):
-            self.reason = "כבוי (BYBIT_LIVE_ENABLED=false או חסרים מפתחות)"; return False
+        """Verify the multi-condition opt-in, then that the key CANNOT withdraw. No HTTP call until the gate passes."""
+        ok, why = self._guard()
+        if not ok:
+            return False
         try:
             info = self.get("/v5/user/query-api")
             perms = json.dumps(info.get("permissions", {}))
