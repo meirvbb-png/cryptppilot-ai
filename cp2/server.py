@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from coinpilot import config as C, data as X
 from . import db, book as B, scanner as S, bot, agent as A, methods as M, desk, monitor, risk as risk_mod
+from . import charts, explain as explain_mod
 
 log = logging.getLogger("cp2")
 ROOT = Path(__file__).resolve().parent
@@ -88,6 +89,13 @@ async def login(request: Request):
 
 def bad(e):
     return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.get("/desk")
+def desk_page(request: Request):
+    if "token" in request.query_params:
+        return RedirectResponse("/desk", status_code=303)
+    return FileResponse(STATIC / "desk.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/")
@@ -222,9 +230,26 @@ async def ask(req: Request):
 
 
 @app.get("/api/desk")
-def desk_view(n: int = 80):
-    """Positions, equity, risk state, agent status, and the action feed. No UI."""
-    return desk.payload(n)
+def desk_view(n: int = 80, replay: int = 0, live: int = 0):
+    """Paper desk: charts, agents, feed, positions. `replay=1` is a fixture and writes nothing."""
+    if replay:
+        return desk.payload(n, replay=True)
+    fn = charts.load_live if live else None
+    return desk.payload(n, candle_fn=fn)
+
+
+@app.post("/api/desk/explain")
+async def desk_explain(req: Request):
+    """Explain the current desk. This route cannot open, change, or close a trade."""
+    j = await req.json()
+    q = (j.get("q") or "").strip()[:500]
+    if not q:
+        return bad("שאלה ריקה")
+    snap = await asyncio.to_thread(desk.payload, 40, bool(j.get("replay")))
+    try:
+        return explain_mod.answer(q, snap)
+    except ValueError as e:
+        return bad(e)
 
 
 @app.post("/api/risk/{book}/resume")
